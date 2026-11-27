@@ -21,7 +21,7 @@ from .schemas import TransferItemOut, TransferTextIn
 
 router = APIRouter(prefix="/api/transfer", tags=["transfer"])
 
-MAX_TRANSFER_BYTES = 100 * 1024 * 1024  # 100 MB, matching the upload cap
+MAX_TRANSFER_BYTES = 300 * 1024 * 1024  # 300 MB, matching the upload cap (projects.MAX_UPLOAD_BYTES)
 
 
 @router.get("", response_model=list[TransferItemOut])
@@ -62,7 +62,8 @@ async def create_file(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty file")
     if len(data) > MAX_TRANSFER_BYTES:
         raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "file too large (max 100 MB)"
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"file too large (max {MAX_TRANSFER_BYTES // (1024 * 1024)} MB)",
         )
     item = TransferItem(
         user_id=user.id,

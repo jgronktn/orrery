@@ -325,7 +325,9 @@ function ShipmentForm({
       let saved = initial
         ? await api.updateShipment(initial.id, body)
         : await api.createShipment(body);
-      if (files.length) saved = await api.uploadShipmentDocs(saved.id, files);
+      // One request per file: the server caps each request (300 MB), so
+      // several large CAD files never add up past it.
+      for (const f of files) saved = await api.uploadShipmentDocs(saved.id, [f]);
       onSaved(saved);
     } catch (e) {
       setError(errText(e, "Could not save the shipment"));

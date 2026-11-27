@@ -239,7 +239,10 @@ def update_project(
     return _to_out(project, membership.role)
 
 
-MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+# Per-file upload cap (large CAD models). nginx's client_max_body_size must sit
+# just above this (infra/nginx/orrery.conf) so the backend's friendly 413 wins.
+MAX_UPLOAD_BYTES = 300 * 1024 * 1024
+TOO_LARGE = f"file too large (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)"
 
 
 _FROM_RE = re.compile(r"^From:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
@@ -484,7 +487,7 @@ async def _read_upload(file: UploadFile) -> bytes:
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty file")
     if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "file too large (max 100 MB)")
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, TOO_LARGE)
     return data
 
 
@@ -891,7 +894,7 @@ async def upload_task_document(
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty file")
     if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "file too large (max 100 MB)")
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, TOO_LARGE)
     filename = file.filename or "upload"
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     cat = commit_path.add_file(
