@@ -1,8 +1,8 @@
 """File read access — raw bytes (download / inline preview) + extracted text.
 
 Read-only and permission-checked: a file is reachable only if it's cataloged
-AND the user can access its container (project membership / stream function
-access). Paths are resolved strictly under FILES_ROOT. No agent, no mutation.
+AND the user can see its container (the project's or stream's function). Paths
+are resolved strictly under FILES_ROOT. No agent, no mutation.
 """
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from . import commit_path, functions, projectstore
 from .auth import current_user
 from .db import get_db
 from .models import Catalog, Project, User
-from .projects import require_membership
+from .permissions import can_see_function
+from .projects import require_visible_project
 from .schemas import FileMoveIn, FileOpResult, FileRenameIn
 
 router = APIRouter(prefix="/api/files", tags=["files"])
@@ -46,10 +47,8 @@ def _accessible_file(path: str, user: User, db: DbSession) -> Catalog:
     if cat is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
     if cat.container_kind == "project" and cat.container_id is not None:
-        require_membership(cat.container_id, user, db)
-    elif cat.container_kind != "project" and not functions.can_access_function(
-        user, cat.function
-    ):
+        require_visible_project(cat.container_id, user, db)
+    elif not can_see_function(user, cat.function):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
     return cat
 

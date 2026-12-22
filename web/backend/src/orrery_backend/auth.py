@@ -16,6 +16,7 @@ from .db import get_db
 from .email import get_email_sender
 from .models import PasswordResetToken, Session, User
 from .schemas import (
+    AuthConfigOut,
     LoginIn,
     PasswordResetConfirmIn,
     PasswordResetRequestIn,
@@ -89,8 +90,30 @@ def current_user(request: Request, db: DbSession = Depends(get_db)) -> User:
     return user
 
 
+def issue_password_link(db: DbSession, user: User, ttl: timedelta) -> str:
+    """A one-use link to the set-password page. Earlier links stay valid: anyone
+    can request a reset, so it mustn't be able to cancel a pending invite."""
+    token = new_token()
+    db.add(
+        PasswordResetToken(
+            user_id=user.id, token_hash=hash_token(token), expires_at=_utcnow() + ttl
+        )
+    )
+    db.commit()
+    return f"{settings.site_url}/reset-password?token={token}"
+
+
+@router.get("/config", response_model=AuthConfigOut)
+def auth_config() -> AuthConfigOut:
+    """What the (signed-out) login page needs to know."""
+    return AuthConfigOut(allow_registration=settings.allow_registration)
+
+
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def register(body: RegisterIn, response: Response, db: DbSession = Depends(get_db)) -> User:
+    """Public sign-up — off by default; accounts come from an admin invite."""
+    if not settings.allow_registration:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "sign-up is by invitation only")
     exists = db.scalar(select(User).where(User.email == body.email.lower()))
     if exists:
         raise HTTPException(status.HTTP_409_CONFLICT, "email already registered")
@@ -140,16 +163,9 @@ def password_reset_request(
     """Always returns 202 (never reveal whether the email exists)."""
     user = db.scalar(select(User).where(User.email == body.email.lower()))
     if user is not None:
-        token = new_token()
-        db.add(
-            PasswordResetToken(
-                user_id=user.id,
-                token_hash=hash_token(token),
-                expires_at=_utcnow() + timedelta(minutes=settings.reset_ttl_minutes),
-            )
+        link = issue_password_link(
+            db, user, timedelta(minutes=settings.reset_ttl_minutes)
         )
-        db.commit()
-        link = f"/reset-password?token={token}"
         get_email_sender().send(
             user.email,
             "Reset your Orrery password",
@@ -174,6 +190,12 @@ def password_reset_confirm(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid token")
     user.password_hash = hash_password(body.new_password)
     row.used = True
+    # One password set → every other outstanding link for the account is void.
+    db.execute(
+        delete(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id, PasswordResetToken.id != row.id
+        )
+    )
     # Invalidate all of the user's sessions on password change.
     db.execute(delete(Session).where(Session.user_id == user.id))
     db.commit()

@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
-import { ApiError } from "../api/client";
+import { api, ApiError } from "../api/client";
 import { useAuth } from "./AuthContext";
+import { AuthCard, Field } from "./AuthCard";
 
 export default function LoginPage() {
   const { login, register } = useAuth();
@@ -11,6 +12,15 @@ export default function LoginPage() {
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Accounts are by invitation; Register only appears if the server allows it.
+  const [canRegister, setCanRegister] = useState(false);
+
+  useEffect(() => {
+    api
+      .authConfig()
+      .then((c) => setCanRegister(c.allow_registration))
+      .catch(() => setCanRegister(false));
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -32,52 +42,45 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100">
-      <form
-        onSubmit={submit}
-        className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8 space-y-5"
+    <AuthCard
+      subtitle={mode === "login" ? "Sign in to continue" : "Create your account"}
+      onSubmit={submit}
+    >
+      {mode === "register" && (
+        <Field
+          label="Name"
+          value={displayName}
+          onChange={setDisplayName}
+          type="text"
+          autoComplete="name"
+        />
+      )}
+      <Field
+        label="Email"
+        value={email}
+        onChange={setEmail}
+        type="email"
+        autoComplete="email"
+      />
+      <Field
+        label="Password"
+        value={password}
+        onChange={setPassword}
+        type="password"
+        autoComplete={mode === "login" ? "current-password" : "new-password"}
+      />
+
+      {error && <p className="text-sm text-red-600">{error}</p>}
+
+      <button
+        type="submit"
+        disabled={busy}
+        className="w-full rounded-lg bg-slate-800 text-white py-2 font-medium hover:bg-slate-700 disabled:opacity-50"
       >
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-800">Orrery</h1>
-          <p className="text-sm text-slate-500">
-            {mode === "login" ? "Sign in to continue" : "Create your account"}
-          </p>
-        </div>
+        {busy ? "…" : mode === "login" ? "Sign in" : "Create account"}
+      </button>
 
-        {mode === "register" && (
-          <Field
-            label="Name"
-            value={displayName}
-            onChange={setDisplayName}
-            type="text"
-            autoComplete="name"
-          />
-        )}
-        <Field
-          label="Email"
-          value={email}
-          onChange={setEmail}
-          type="email"
-          autoComplete="email"
-        />
-        <Field
-          label="Password"
-          value={password}
-          onChange={setPassword}
-          type="password"
-          autoComplete={mode === "login" ? "current-password" : "new-password"}
-        />
-
-        {error && <p className="text-sm text-red-600">{error}</p>}
-
-        <button
-          type="submit"
-          disabled={busy}
-          className="w-full rounded-lg bg-slate-800 text-white py-2 font-medium hover:bg-slate-700 disabled:opacity-50"
-        >
-          {busy ? "…" : mode === "login" ? "Sign in" : "Create account"}
-        </button>
-
+      {canRegister && (
         <p className="text-sm text-slate-500 text-center">
           {mode === "login" ? "No account?" : "Have an account?"}{" "}
           <button
@@ -91,29 +94,7 @@ export default function LoginPage() {
             {mode === "login" ? "Register" : "Sign in"}
           </button>
         </p>
-      </form>
-    </div>
-  );
-}
-
-function Field(props: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  type: string;
-  autoComplete?: string;
-}) {
-  return (
-    <label className="block">
-      <span className="text-sm font-medium text-slate-700">{props.label}</span>
-      <input
-        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-slate-400"
-        type={props.type}
-        value={props.value}
-        autoComplete={props.autoComplete}
-        onChange={(e) => props.onChange(e.target.value)}
-        required
-      />
-    </label>
+      )}
+    </AuthCard>
   );
 }

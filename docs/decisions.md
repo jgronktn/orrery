@@ -583,6 +583,25 @@ artifacts were staged off-repo (a full data copy — delete after verifying).
 
 ---
 
+## 2026-12-22 — Account roles: admin / partner / member, invite-only
+
+Three roles, interpreted only in `permissions.py`: **admin** (everything, manages
+accounts), **partner** (sees everything, limited actions), **member** (sees only the
+functions an admin grants, stored in `user_functions`). Corporate can't be granted to a
+member. Projects follow their function: `project_members` no longer grants access.
+
+Public sign-up is off (`ORRERY_ALLOW_REGISTRATION`, default false). Accounts come from
+an invite that returns a one-use set-password link, because outbound email is still a
+console stub. `accounts.py` holds the rules, shared by `/api/admin/users` and
+`python -m orrery_backend.accounts`, which creates the first admin. The migration
+promotes nobody: sign-up had been open, so existing accounts weren't vetted.
+
+Shipping in four steps. This is step 1 (visibility). Still open until the later steps:
+non-admins can change and delete what they can see (step 2), agents can quote functions
+the person can't see (step 3), and the UI still shows controls they can't use (step 4).
+
+Would reconsider when: someone needs one project without its whole function.
+
 ## Where we left off (2026-06-26)
 
 **Orrery is live in production** (Droplet, host nginx + certbot,

@@ -32,6 +32,7 @@ from ..db import get_db
 from ..functions_api import _resolve_stream
 from ..internal import AgentContext, agent_context
 from ..models import Project, Shipment, ShipmentDocument, User
+from ..permissions import can_see_project
 from ..schemas import ShipmentDocOut, ShipmentIn, ShipmentOut
 
 FUNCTION = "ops"
@@ -70,10 +71,10 @@ def _folder_for(row: Shipment) -> str:
     return f"{SHIPMENTS_DIR}/{row.shipped_on.year}/{name}"
 
 
-def _to_out(row: Shipment, db: DbSession) -> ShipmentOut:
-    project_name = None
-    if row.project_id is not None:
-        project_name = db.scalar(select(Project.name).where(Project.id == row.project_id))
+def _to_out(row: Shipment, user: User, db: DbSession) -> ShipmentOut:
+    # Name the linked project only to someone who can see that project.
+    project = db.get(Project, row.project_id) if row.project_id is not None else None
+    project_name = project.name if project and can_see_project(user, project) else None
     return ShipmentOut(
         id=row.id, direction=row.direction, status=row.status,
         shipped_on=row.shipped_on, received_on=row.received_on,
@@ -124,9 +125,9 @@ def _query(
 
 
 def _check_project(project_id: uuid.UUID | None, user: User, db: DbSession) -> None:
-    """A shipment may only be linked to a project the user is a member of."""
+    """A shipment may only be linked to a project the user can see."""
     if project_id is not None:
-        projects.require_membership(project_id, user, db)
+        projects.require_visible_project(project_id, user, db)
 
 
 def _get(shipment_id: uuid.UUID, db: DbSession) -> Shipment:
@@ -151,7 +152,7 @@ def list_shipments(
 ) -> list[ShipmentOut]:
     _resolve_stream(FUNCTION, user, db)
     rows = _query(db, direction=direction, q=q, since=since, until=until, project_id=project_id)
-    return [_to_out(r, db) for r in rows]
+    return [_to_out(r, user, db) for r in rows]
 
 
 @router.post("", response_model=ShipmentOut, status_code=status.HTTP_201_CREATED)
@@ -167,7 +168,7 @@ def create_shipment(
     db.add(row)
     db.commit()
     db.refresh(row)
-    return _to_out(row, db)
+    return _to_out(row, user, db)
 
 
 @router.get("/{shipment_id}", response_model=ShipmentOut)
@@ -177,7 +178,7 @@ def get_shipment(
     db: DbSession = Depends(get_db),
 ) -> ShipmentOut:
     _resolve_stream(FUNCTION, user, db)
-    return _to_out(_get(shipment_id, db), db)
+    return _to_out(_get(shipment_id, db), user, db)
 
 
 @router.put("/{shipment_id}", response_model=ShipmentOut)
@@ -196,7 +197,7 @@ def update_shipment(
         setattr(row, field, value)
     db.commit()
     db.refresh(row)
-    return _to_out(row, db)
+    return _to_out(row, user, db)
 
 
 @router.delete("/{shipment_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -240,7 +241,7 @@ async def upload_shipment_documents(
         db.add(ShipmentDocument(shipment_id=row.id, doc_path=cat.path))
         db.commit()
     db.refresh(row)
-    return _to_out(row, db)
+    return _to_out(row, user, db)
 
 
 @router.delete("/{shipment_id}/documents", response_model=ShipmentOut)
@@ -259,7 +260,7 @@ def unlink_shipment_document(
     row.documents.remove(link)
     db.commit()
     db.refresh(row)
-    return _to_out(row, db)
+    return _to_out(row, user, db)
 
 
 # ── Agent route (OPS reads; read-only) ──────────────────────────────
@@ -280,7 +281,7 @@ def agent_list_shipments(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "shipments are read by the ops agent only")
     _resolve_stream(FUNCTION, ctx.user, db)
     rows = _query(db, direction=direction, q=q, since=since, until=until)
-    return [_to_out(r, db) for r in rows[:200]]
+    return [_to_out(r, ctx.user, db) for r in rows[:200]]
 
 
 # ── Timeline ────────────────────────────────────────────────────────

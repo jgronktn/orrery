@@ -11,6 +11,8 @@ export type Proposal = components["schemas"]["Proposal"];
 export type Artifact = components["schemas"]["Artifact"];
 export type RegisterIn = components["schemas"]["RegisterIn"];
 export type LoginIn = components["schemas"]["LoginIn"];
+export type AuthConfig = components["schemas"]["AuthConfigOut"];
+export type SetPasswordIn = components["schemas"]["PasswordResetConfirmIn"];
 export type Project = components["schemas"]["ProjectOut"];
 export type ProjectIn = components["schemas"]["ProjectIn"];
 export type ProjectUpdate = components["schemas"]["ProjectUpdate"];
@@ -73,6 +75,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   me: () => request<User>("/api/auth/me"),
+  authConfig: () => request<AuthConfig>("/api/auth/config"),
+  setPassword: (body: SetPasswordIn) =>
+    request<void>("/api/auth/password-reset/confirm", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   register: (body: RegisterIn) =>
     request<User>("/api/auth/register", {
       method: "POST",

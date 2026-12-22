@@ -36,6 +36,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(200))
     password_hash: Mapped[str] = mapped_column(String(255))
+    # admin | partner | member — interpreted only in permissions.py.
     role: Mapped[str] = mapped_column(String(50), default="member")
     status: Mapped[str] = mapped_column(String(20), default="active")
 
@@ -52,6 +53,26 @@ class User(Base):
 
     sessions: Mapped[list["Session"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
+    )
+    function_grants: Mapped[list["UserFunction"]] = relationship(
+        cascade="all, delete-orphan"
+    )
+
+
+class UserFunction(Base):
+    """A function a `member` may see. Admins and partners see all of them, so
+    they have no rows (see permissions.py)."""
+
+    __tablename__ = "user_functions"
+    __table_args__ = (UniqueConstraint("user_id", "function"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(SAUuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    function: Mapped[str] = mapped_column(String(50))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )
 
 

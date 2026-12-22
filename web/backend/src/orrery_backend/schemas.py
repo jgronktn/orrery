@@ -45,6 +45,48 @@ class PasswordResetConfirmIn(BaseModel):
     new_password: str = Field(min_length=8, max_length=256)
 
 
+class AuthConfigOut(BaseModel):
+    allow_registration: bool
+
+
+# ── Accounts (admin only) ───────────────────────────────────────────
+
+Role = Literal["admin", "partner", "member"]
+
+
+class AccountOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    display_name: str
+    role: str
+    status: str
+    functions: list[str]  # a member's granted functions; empty for admin/partner
+    pending: bool  # invited, no password set yet
+    created_at: datetime
+
+
+class AccountInviteIn(BaseModel):
+    email: EmailStr
+    display_name: str = Field(min_length=1, max_length=200)
+    role: Role
+    functions: list[str] = []
+
+
+class AccountInviteOut(BaseModel):
+    user: AccountOut
+    link: str  # one-use set-password link for the admin to pass on
+
+
+class AccountUpdateIn(BaseModel):
+    role: Role | None = None
+    functions: list[str] | None = None
+    status: Literal["active", "disabled"] | None = None
+
+
+class PasswordLinkOut(BaseModel):
+    link: str
+
+
 class AgentSummary(BaseModel):
     id: str
     name: str

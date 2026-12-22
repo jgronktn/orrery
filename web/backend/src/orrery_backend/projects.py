@@ -1,8 +1,8 @@
 """Projects (first-class) + minimal tasks.
 
-Access is by membership: the creator becomes an `owner` member; listing
-returns the projects the user belongs to. Per-user permissions beyond
-membership are a later concern.
+Access follows the project's function: whoever can see the function sees its
+projects (permissions.py). `project_members` records who created or joined a
+project; it grants nothing by itself.
 """
 from __future__ import annotations
 
@@ -43,6 +43,12 @@ from .models import (
     Task,
     TaskDocument,
     User,
+)
+from .permissions import (
+    can_see_function,
+    can_see_project,
+    sees_everything,
+    visible_functions,
 )
 from .projectstore import create_project_tree
 from .schemas import (
@@ -88,33 +94,36 @@ def unique_slug(db: DbSession, name: str) -> str:
     return slug
 
 
-def require_membership(
+def require_visible_project(
     project_id: uuid.UUID, user: User, db: DbSession
-) -> ProjectMember:
-    """Return the user's membership for a project, or 404 if not a member."""
-    membership = db.scalar(
-        select(ProjectMember).where(
-            ProjectMember.project_id == project_id,
-            ProjectMember.user_id == user.id,
-        )
-    )
-    if membership is None:
+) -> Project:
+    """The bounded project, or 404 if it doesn't exist or the user can't see it."""
+    project = db.get(Project, project_id)
+    if project is None or project.kind != "project" or not can_see_project(user, project):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
-    return membership
+    return project
+
+
+def _member_role(project_id: uuid.UUID, user: User, db: DbSession) -> str:
+    """The user's recorded role on a project (informational, not a permission)."""
+    return db.scalar(
+        select(ProjectMember.role).where(
+            ProjectMember.project_id == project_id, ProjectMember.user_id == user.id
+        )
+    ) or "member"
 
 
 def get_container(project_id: uuid.UUID, user: User, db: DbSession) -> Project:
     """Return a container (project OR function_stream) the user can access, or
-    404. Projects gate on membership; streams gate on function-access."""
+    404. Both gate on whether the user can see the container's function."""
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     if project.kind == "function_stream":
-        if not functions.can_access_function(user, project.function):
+        if not can_see_function(user, project.function):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
         return project
-    require_membership(project_id, user, db)
-    return project
+    return require_visible_project(project_id, user, db)
 
 
 def _to_out(project: Project, role: str) -> ProjectOut:
@@ -170,24 +179,27 @@ def create_project(
 def list_projects(
     user: User = Depends(current_user), db: DbSession = Depends(get_db)
 ) -> list[ProjectOut]:
-    # Bounded projects the user is a member of …
+    # Bounded projects under a function the user can see …
     rows = db.execute(
         select(Project, ProjectMember.role)
-        .join(ProjectMember, ProjectMember.project_id == Project.id)
-        .where(
-            ProjectMember.user_id == user.id,
-            Project.archived.is_(False),
-            Project.kind == "project",
+        .outerjoin(
+            ProjectMember,
+            (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == user.id),
         )
+        .where(Project.archived.is_(False), Project.kind == "project")
         .order_by(Project.created_at.desc())
     ).all()
-    out = [_to_out(project, role) for project, role in rows]
+    out = [
+        _to_out(project, role or "member")
+        for project, role in rows
+        if can_see_project(user, project)
+    ]
     # … plus the perpetual function streams the user can reach.
     streams = db.scalars(
         select(Project)
         .where(
             Project.kind == "function_stream",
-            Project.function.in_(functions.accessible_functions(user)),
+            Project.function.in_(visible_functions(user)),
             Project.archived.is_(False),
         )
         .order_by(Project.name)
@@ -205,8 +217,7 @@ def get_project(
     project = get_container(project_id, user, db)
     role = "member"
     if project.kind == "project":
-        membership = require_membership(project_id, user, db)
-        role = membership.role
+        role = _member_role(project_id, user, db)
     return _to_out(project, role)
 
 
@@ -221,10 +232,7 @@ def update_project(
     on-disk folder (projects/<slug>/) are intentionally left unchanged — git
     history, timeline dates, and cataloged file paths all key on that slug, so
     the stable filesystem identity is decoupled from the editable label."""
-    project = db.get(Project, project_id)
-    if project is None or project.kind != "project":
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
-    membership = require_membership(project_id, user, db)
+    project = require_visible_project(project_id, user, db)
     if body.name is not None:
         name = body.name.strip()
         if not name:
@@ -236,7 +244,7 @@ def update_project(
         project.description = body.description.strip() or None
     db.commit()
     db.refresh(project)
-    return _to_out(project, membership.role)
+    return _to_out(project, _member_role(project_id, user, db))
 
 
 # Per-file upload cap (large CAD models). nginx's client_max_body_size must sit
@@ -340,7 +348,9 @@ def project_facets(
     return list(projectstore.PROJECT_FACETS)
 
 
-def build_timeline(container: Project, facet: str | None, db: DbSession) -> list[dict]:
+def build_timeline(
+    container: Project, facet: str | None, user: User, db: DbSession
+) -> list[dict]:
     """Unified timeline for a container (project OR function stream): native
     git-scanned files + cataloged timeline events + tasks (action items /
     reminders / milestones) + notes. Shared by project + function endpoints.
@@ -383,14 +393,16 @@ def build_timeline(container: Project, facet: str | None, db: DbSession) -> list
         )
 
     # Operations shipments: one marker per shipment; its documents are shown
-    # with the shipment, not as loose files in the git scan.
+    # with the shipment, not as loose files in the git scan. On a project,
+    # only people who can see Operations get the markers.
     from .ops import shipments as ops_shipments  # local: ops imports this module
 
     nodes = [
         n for n in nodes
         if not n["id"].startswith(f"file:{ops_shipments.SHIPMENTS_DIR}/")
     ]
-    nodes += ops_shipments.timeline_nodes(container, db)
+    if can_see_function(user, ops_shipments.FUNCTION):
+        nodes += ops_shipments.timeline_nodes(container, db)
 
     if facet:
         nodes = [n for n in nodes if n.get("facet") == facet]
@@ -406,7 +418,7 @@ def project_timeline(
     db: DbSession = Depends(get_db),
 ) -> list[dict]:
     """Timeline nodes for a container, optionally filtered to one facet."""
-    return build_timeline(get_container(project_id, user, db), facet, db)
+    return build_timeline(get_container(project_id, user, db), facet, user, db)
 
 
 @router.post("/{project_id}/timeline/note", status_code=status.HTTP_204_NO_CONTENT)
@@ -538,9 +550,7 @@ async def upload_document(
     """Drop a file onto the project's timeline (Tier 0/1 via commit_path).
     Regular files are dated now; .eml emails by their sent/received header.
     `dir` (a folder from the project tree) overrides the attachments/ landing."""
-    require_membership(project_id, user, db)
-    project = db.get(Project, project_id)
-    assert project is not None
+    project = require_visible_project(project_id, user, db)
     dest_dir: str | None = None
     if dir:
         root = f"projects/{project.slug}"
@@ -559,6 +569,12 @@ async def upload_document(
             )
         )
         if portal is not None:
+            # A portal writes into another function; it's no way around access.
+            if not can_see_function(user, portal.dest_function):
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    "that folder files into a function you don't have access to",
+                )
             return _doc_node(
                 _portal_ingest(
                     db, project, portal, data, file.filename, user, background_tasks
@@ -590,16 +606,14 @@ def project_tree(
     user: User = Depends(current_user),
     db: DbSession = Depends(get_db),
 ) -> dict:
-    require_membership(project_id, user, db)
-    project = db.get(Project, project_id)
-    assert project is not None
+    project = require_visible_project(project_id, user, db)
     root = filestore.FILES_ROOT / f"projects/{project.slug}"
     tree = (
         projectstore.build_tree(root, "root")
         if root.exists()
         else {"name": "root", "children": []}
     )
-    return augment_project_tree(tree, project, db)
+    return augment_project_tree(tree, project, user, db)
 
 
 @router.get("/{project_id}/folders", response_model=list[str])
@@ -608,9 +622,7 @@ def project_folders(
     user: User = Depends(current_user),
     db: DbSession = Depends(get_db),
 ) -> list[str]:
-    require_membership(project_id, user, db)
-    project = db.get(Project, project_id)
-    assert project is not None
+    project = require_visible_project(project_id, user, db)
     base = filestore.FILES_ROOT / f"projects/{project.slug}"
     if not base.is_dir():
         return []
@@ -629,9 +641,7 @@ def create_project_folder(
     user: User = Depends(current_user),
     db: DbSession = Depends(get_db),
 ) -> list[str]:
-    require_membership(project_id, user, db)
-    project = db.get(Project, project_id)
-    assert project is not None
+    project = require_visible_project(project_id, user, db)
     _, parent_full = _project_subpath(project, body.parent)
     if not (filestore.FILES_ROOT / parent_full).is_dir():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "parent folder not found")
@@ -658,9 +668,7 @@ def delete_project_folder(
     user: User = Depends(current_user),
     db: DbSession = Depends(get_db),
 ) -> dict:
-    require_membership(project_id, user, db)
-    project = db.get(Project, project_id)
-    assert project is not None
+    project = require_visible_project(project_id, user, db)
     rel, full = _project_subpath(project, path)
     if not rel:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "cannot delete the project root")
@@ -685,7 +693,7 @@ def delete_document(
 ) -> None:
     """Remove a cataloged file: git-remove the bytes, drop its embeddings and
     catalog row (git history retains it)."""
-    require_membership(project_id, user, db)
+    require_visible_project(project_id, user, db)
     cat = db.get(Catalog, document_id)
     if cat is None or cat.container_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "document not found")
@@ -764,7 +772,7 @@ def list_tasks(
     user: User = Depends(current_user),
     db: DbSession = Depends(get_db),
 ) -> list[Task]:
-    get_container(project_id, user, db)  # project membership OR function access
+    get_container(project_id, user, db)
     return list(
         db.scalars(
             select(Task)
@@ -783,7 +791,7 @@ def create_task(
     user: User = Depends(current_user),
     db: DbSession = Depends(get_db),
 ) -> Task:
-    container = get_container(project_id, user, db)  # membership OR function access
+    container = get_container(project_id, user, db)
     task = Task(
         project_id=project_id,
         title=body.title,
@@ -812,7 +820,7 @@ def delete_task(
     db: DbSession = Depends(get_db),
 ) -> None:
     """Remove an action item (task/milestone/reminder) from the container."""
-    get_container(project_id, user, db)  # project membership OR function access
+    get_container(project_id, user, db)
     task = db.get(Task, task_id)
     if task is None or task.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
@@ -832,7 +840,7 @@ def update_task(
 ) -> Task:
     """Update an action item's completion status ("todo"/"done"). Status-only, so
     it doesn't touch the KB (mirrors the internal agent update)."""
-    get_container(project_id, user, db)  # project membership OR function access
+    get_container(project_id, user, db)
     task = db.get(Task, task_id)
     if task is None or task.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
@@ -992,7 +1000,7 @@ def list_container_files(
 
 
 def _require_project(project_id: uuid.UUID, user: User, db: DbSession) -> Project:
-    """A real (kind=project) container the user belongs to. Links/portals target
+    """A real (kind=project) container the user can see. Links/portals target
     a project, never a function stream."""
     container = get_container(project_id, user, db)
     if container.kind != "project":
@@ -1109,7 +1117,12 @@ def list_project_links(
         .where(ProjectDocumentLink.project_id == project.id)
         .order_by(ProjectDocumentLink.created_at)
     ).all()
-    return [_link_out(link, db) for link in links]
+    # Stale links (source gone) have no function; keep them for those who see
+    # everything, so they can still be cleaned up.
+    return [
+        out for out in (_link_out(link, db) for link in links)
+        if sees_everything(user) or can_see_function(user, out["function"])
+    ]
 
 
 @router.post(
@@ -1128,7 +1141,7 @@ def create_project_link(
     if (
         cat is None
         or cat.container_kind != "function"
-        or not functions.can_access_function(user, cat.function)
+        or not can_see_function(user, cat.function)
     ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
     target_dir = _validate_project_dir(project, body.target_dir)
@@ -1168,6 +1181,7 @@ def list_link_folders(
         {"id": r.id, "folder_path": r.folder_path,
          "dest_function": r.dest_function, "dest_dir": r.dest_dir}
         for r in rows
+        if can_see_function(user, r.dest_function)
     ]
 
 
@@ -1186,7 +1200,7 @@ def create_link_folder(
     for now — the queued write can't produce a synchronous link."""
     project = _require_project(project_id, user, db)
     folder_path = _validate_project_dir(project, body.folder_path)
-    if not functions.can_access_function(user, body.dest_function):
+    if not can_see_function(user, body.dest_function):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "function not found")
     dest_dir = _validate_function_dir(body.dest_function, body.dest_dir)
     if commit_path.path_risk_floor(dest_dir.rstrip("/") + "/") != "low":
@@ -1243,16 +1257,23 @@ def _find_tree_node(node: dict, store_path: str) -> dict | None:
     return None
 
 
-def augment_project_tree(tree: dict, project: Project, db: DbSession) -> dict:
+def augment_project_tree(
+    tree: dict, project: Project, user: User, db: DbSession
+) -> dict:
     """Merge linking metadata into a project's filesystem tree: mark portal
     folders, and inject each link as a shortcut leaf at its target folder
     (store_path = the SOURCE path, so open/preview work unchanged). Stale links
-    (source gone) are skipped; a missing target folder falls back to the root."""
+    (source gone) and links into functions the user can't see are skipped; a
+    missing target folder falls back to the root."""
     for portal in db.scalars(
         select(ProjectLinkFolder).where(ProjectLinkFolder.project_id == project.id)
     ):
         node = _find_tree_node(tree, portal.folder_path)
-        if node is not None and node.get("children") is not None:
+        if (
+            node is not None
+            and node.get("children") is not None
+            and can_see_function(user, portal.dest_function)
+        ):
             node["link_folder"] = True
             node["link_dest"] = portal.dest_dir
 
@@ -1260,8 +1281,8 @@ def augment_project_tree(tree: dict, project: Project, db: DbSession) -> dict:
         select(ProjectDocumentLink).where(ProjectDocumentLink.project_id == project.id)
     ):
         cat = db.scalar(select(Catalog).where(Catalog.path == link.doc_path))
-        if cat is None:
-            continue  # stale source — skip
+        if cat is None or not can_see_function(user, cat.function):
+            continue  # stale source, or not theirs to see — skip
         target = _find_tree_node(tree, link.target_dir) or tree
         if target.get("children") is None:
             target = tree

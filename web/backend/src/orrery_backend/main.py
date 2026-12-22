@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from orrery_lib.observability import configure_observability
 
+from .admin import router as admin_router
 from .agents import router as agents_router
 from .approvals import router as approvals_router
 from .auth import router as auth_router
@@ -60,6 +61,7 @@ def health() -> dict:
 
 
 app.include_router(auth_router)
+app.include_router(admin_router)
 app.include_router(projects_router)
 app.include_router(functions_router)
 app.include_router(home_router)

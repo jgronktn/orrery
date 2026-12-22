@@ -25,6 +25,11 @@ _callback_serializer = URLSafeTimedSerializer(
 )
 
 
+# Stored for an account that hasn't set a password yet. Not a valid Argon2 hash,
+# so verify_password() rejects every password against it.
+NO_PASSWORD = "!"
+
+
 def hash_password(password: str) -> str:
     return _ph.hash(password)
 

@@ -99,16 +99,40 @@ Allow inbound **22, 80, 443 only** (DigitalOcean Cloud Firewall and/or `ufw`). T
 internal services bind to the Docker network (and the backend to `127.0.0.1`), so they
 are not reachable from the internet regardless.
 
-## First user
+## Accounts
 
-The prod database starts empty. Register the first account at
-`https://<your-domain>`.
+Public sign-up is off: every account is created by an admin. The prod database starts
+empty, so make the first admin from the server:
+
+```bash
+docker compose -f docker-compose.prod.yml exec backend \
+  python -m orrery_backend.accounts invite you@example.com "Your Name" admin
+```
+
+It prints a one-use set-password link (valid 7 days). Links start with the first entry in
+`ORRERY_CORS_ORIGINS`. The same command manages everyone else:
+
+```bash
+... accounts list
+... accounts invite EMAIL "NAME" member --functions engr,ops   # sees only these
+... accounts invite EMAIL "NAME" partner                       # sees everything
+... accounts set-role EMAIL admin|partner|member [--functions ...]
+... accounts disable EMAIL      # signs them out everywhere; `enable` undoes it
+... accounts link EMAIL         # new set-password link (expired invite, lost password)
+```
+
+Function keys: `engr`, `it`, `hr`, `acct`, `ops`. Corporate can't be granted to a member.
+
+**Upgrading a server from before roles existed:** the migration makes every existing
+account a member with no functions. Nobody sees anything until you run `set-role` for
+your own account, so do it right after the deploy, then `list` and `disable` anyone you
+don't recognise.
 
 ## Verify
 
 1. `curl -I https://<your-domain>` → `200`, valid Let's Encrypt cert, 80→443 redirect.
 2. From the public internet, `nc -vz <droplet> 4000` (and 8000/5432/6333/8001/8002) → refused.
-3. Register + log in; the session cookie is `Secure`+`HttpOnly`.
+3. Log in; the session cookie is `Secure`+`HttpOnly`. The login page offers no Register link.
 4. Upload a file >1 MB in a project → lands in `/var/lib/orrery/files/...`, git-committed;
    ask an agent → a response returns and the gateway logs the call.
 5. `docker compose -f docker-compose.prod.yml logs backend` → migrations ran, no errors.

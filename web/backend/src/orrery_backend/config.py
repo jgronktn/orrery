@@ -20,8 +20,12 @@ class Settings(BaseSettings):
     cookie_secure: bool = False  # True behind HTTPS in prod
     cookie_samesite: str = "lax"
 
-    # Password-reset token lifetime.
+    # Password-reset and invite link lifetimes.
     reset_ttl_minutes: int = 60
+    invite_ttl_days: int = 7
+
+    # Public sign-up. Off: accounts are created by an admin invite.
+    allow_registration: bool = False
 
     # Agent HTTP services (the backend is the only caller).
     engineering_agent_url: str = "http://engineering:8001"
@@ -47,6 +51,11 @@ class Settings(BaseSettings):
     company_email_domains: str = "propertyprotectioninnovations.com"
 
     env: str = "dev"
+
+    @property
+    def site_url(self) -> str:
+        """Where people open Orrery, for links we hand out (the UI's origin)."""
+        return self.cors_origins[0].rstrip("/") if self.cors_origins else ""
 
     @property
     def company_domains(self) -> set[str]:

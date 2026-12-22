@@ -27,6 +27,7 @@ from .auth import current_user
 from .config import settings
 from .db import get_db
 from .models import Catalog, Project, ProposalRecord, Task, User
+from .permissions import can_see_function
 from .schemas import (
     FileOpResult,
     FolderCreateIn,
@@ -43,7 +44,7 @@ home_router = APIRouter(prefix="/api/home", tags=["home"])
 
 def _resolve_stream(key: str, user: User, db: DbSession) -> Project:
     """The accessible function_stream row for `key`, or 404."""
-    if key not in functions.ACTIVE_FUNCTIONS or not functions.can_access_function(user, key):
+    if key not in functions.ACTIVE_FUNCTIONS or not can_see_function(user, key):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "function not found")
     stream = db.scalar(
         select(Project).where(
@@ -98,7 +99,7 @@ def list_functions(
     # Batched: instead of ~4 count queries per function (× N functions), run one
     # grouped query per metric across all accessible functions — 5 queries total
     # regardless of how many functions exist. Feeds /api/home's badge counts.
-    keys = [k for k in functions.ACTIVE_FUNCTIONS if functions.can_access_function(user, k)]
+    keys = [k for k in functions.ACTIVE_FUNCTIONS if can_see_function(user, k)]
     if not keys:
         return []
     streams = {
@@ -194,7 +195,7 @@ def function_timeline(
     db: DbSession = Depends(get_db),
 ) -> list[dict]:
     stream = _resolve_stream(key, user, db)
-    return projects.build_timeline(stream, facet, db)
+    return projects.build_timeline(stream, facet, user, db)
 
 
 @router.post("/{key}/documents", response_model=TimelineNode, status_code=status.HTTP_201_CREATED)
@@ -342,7 +343,7 @@ def home(
     for f in funcs:
         stream = db.get(Project, f["stream_id"])
         if stream is not None:
-            nodes = projects.build_timeline(stream, None, db)
+            nodes = projects.build_timeline(stream, None, user, db)
             for n in nodes:
                 n["function"] = f["key"]  # tag each node with its owning function
             timeline.extend(nodes)

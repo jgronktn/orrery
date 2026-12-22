@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from orrery_lib import filestore
 
-from .models import Catalog, Project, Task, User
+from .models import Catalog, Project, Task
 
 
 @dataclass(frozen=True)
@@ -85,17 +85,6 @@ def function_for_agent(agent_id: str) -> str | None:
         if f.agent_id == agent_id:
             return f.key
     return None
-
-
-def accessible_functions(user: User) -> set[str]:
-    """Functions a user can reach (their streams). Single-agent phase: everyone
-    reaches engineering. Real per-user function access arrives with multi-user
-    permissions."""
-    return set(ACTIVE_FUNCTIONS)
-
-
-def can_access_function(user: User, function: str | None) -> bool:
-    return function in accessible_functions(user)
 
 
 def pending_synth_count(container: Project, db: Session) -> int:
