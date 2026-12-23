@@ -285,7 +285,6 @@ Routes: `/` = Company Home (orrery map with a center→edge gradient background 
 
 **Stubs / not wired**
 - **Cross-agent querying**: the EA cannot yet ask other agents (the "ask another agent" tool + a recursion-guarded internal endpoint are deferred — a clean seam).
-- **Roles in the UI**: roles (admin / partner / member) are enforced by the backend (`permissions.py`), but the UI still shows controls some people can't use.
 - **Knowledge synthesis** (Tier 2): `Catalog.synthesized`, `Task.synthesized`, `Project.last_synthesized_at` are written (set to `pending` on edits) but **no pass ever reads them** — no synthesizer exists. `pending_synth_count` drives the Home "N pending" badges off data nothing consumes.
 - **Email**: only a console sender exists; password-reset links are logged, not sent (Postmark deferred).
 - **Google Drive**: `orrery_lib/drive.py` and `ORRERY_ENG_DRIVE_*` env vars exist but are unused (Phase-1 uses the local git store).

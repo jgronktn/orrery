@@ -604,9 +604,10 @@ auto-executes), and an agent's callbacks are checked against the person it's wor
 A new route that changes or removes something must depend on `require_admin` or call
 `require_can_modify`.
 
-Shipping in four steps. Steps 1 (visibility), 2 (adds only) and 3 (agents, next entry)
-are done. Still open: the UI shows controls people can't use, and accounts are managed
-from the command line (step 4).
+The UI hides what a person can't do: the backend marks each timeline item and shipment
+with `can_edit`, and `auth/roles.ts` covers the admin-only controls. Hiding is a courtesy;
+the backend still refuses. Admins manage accounts at `/people`, under the avatar menu. An
+admin can't change their own access there, so they can't lock themselves out by accident.
 
 Would reconsider when: someone needs one project without its whole function.
 

@@ -3,6 +3,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { api } from "../../api/client";
+import { useAuth } from "../../auth/AuthContext";
+import { isAdmin } from "../../auth/roles";
 
 // Inline file viewer for Company Home: fills the center canvas (right of the
 // filesystem panel). Image/PDF embed raw bytes; text-ish files render the
@@ -34,6 +36,7 @@ export function FileViewer({
   onMove: (path: string, targetDir: string) => void;
   onDelete: (path: string) => void;
 }) {
+  const canChange = isAdmin(useAuth().user);
   const e = file.ext.toLowerCase();
   const isImg = IMG.has(e);
   const isPdf = e === "pdf";
@@ -156,36 +159,40 @@ export function FileViewer({
             </>
           ) : (
             <>
-              <button
-                onClick={() => {
-                  setDraft(file.name);
-                  setAct("rename");
-                }}
-                className={HDR_BTN}
-              >
-                Rename
-              </button>
-              <div className="relative">
-                <button
-                  onClick={() => setAct((a) => (a === "move" ? "idle" : "move"))}
-                  className={HDR_BTN}
-                >
-                  Move
-                </button>
-                {act === "move" && (
-                  <HeaderMoveMenu
-                    folders={folders}
-                    onPick={(d) => {
-                      onMove(file.path, d);
-                      setAct("idle");
+              {canChange && (
+                <>
+                  <button
+                    onClick={() => {
+                      setDraft(file.name);
+                      setAct("rename");
                     }}
-                    onClose={() => setAct("idle")}
-                  />
-                )}
-              </div>
-              <button onClick={() => setAct("delete")} className={HDR_BTN}>
-                Delete
-              </button>
+                    className={HDR_BTN}
+                  >
+                    Rename
+                  </button>
+                  <div className="relative">
+                    <button
+                      onClick={() => setAct((a) => (a === "move" ? "idle" : "move"))}
+                      className={HDR_BTN}
+                    >
+                      Move
+                    </button>
+                    {act === "move" && (
+                      <HeaderMoveMenu
+                        folders={folders}
+                        onPick={(d) => {
+                          onMove(file.path, d);
+                          setAct("idle");
+                        }}
+                        onClose={() => setAct("idle")}
+                      />
+                    )}
+                  </div>
+                  <button onClick={() => setAct("delete")} className={HDR_BTN}>
+                    Delete
+                  </button>
+                </>
+              )}
               <button onClick={() => void download()} className={HDR_BTN}>
                 Download
               </button>

@@ -599,8 +599,11 @@ export function DetailPanel({
 }) {
   const [note, setNote] = useState(node.note ?? "");
   useEffect(() => setNote(node.note ?? ""), [node.id, node.note]);
-  const editable = node.id.startsWith("doc:") || node.id.startsWith("task:");
-  const removable = editable;
+  const canEdit = !!node.can_edit;
+  // Files found by the folder scan ("file:") take a note but have no date or
+  // timeline entry of their own to change.
+  const editable =
+    canEdit && (node.id.startsWith("doc:") || node.id.startsWith("task:"));
   // Only action items / milestones / reminders can be completed.
   const completable = node.id.startsWith("task:") && isActionable(node.type);
   const done = node.status === "done";
@@ -641,7 +644,9 @@ export function DetailPanel({
             </span>
           ) : (
             <>
-              {fmtDateY(node.time)} · {fmtClock(node.time)} UTC
+              {fmtDateY(node.time)}
+              {/* only folder-scanned files carry a real time of day */}
+              {node.id.startsWith("file:") && ` · ${fmtClock(node.time)} UTC`}
             </>
           )}
         </Row>
@@ -649,7 +654,10 @@ export function DetailPanel({
           <span style={{ color: accent }}>{daysFromNow(node.time)}</span>
         </Row>
         {node.facet && <Row label="Folder">{node.facet}</Row>}
-        {completable && (
+        {completable && !canEdit && (
+          <Row label="Status">{done ? "✓ Done" : "Open"}</Row>
+        )}
+        {completable && canEdit && (
           <Row label="Status">
             <button
               onClick={() => onSetStatus(done ? "todo" : "done")}
@@ -695,23 +703,36 @@ export function DetailPanel({
           <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.12em] text-faint">
             Note / link
           </div>
-          <textarea
-            value={note}
-            rows={9}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Add a note or URL…"
-            className="min-h-[180px] w-full resize-y rounded-lg border border-line-soft bg-white px-2 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-hint"
-          />
-          <button
-            onClick={() => onSetNote(note.trim() || null)}
-            className="mt-1.5 rounded-lg border border-line-soft bg-white px-3 py-1 text-[12px] text-strong-alt hover:bg-rowhover"
-          >
-            Save note
-          </button>
+          {canEdit ? (
+            <>
+              <textarea
+                value={note}
+                rows={9}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Add a note or URL…"
+                className="min-h-[180px] w-full resize-y rounded-lg border border-line-soft bg-white px-2 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-hint"
+              />
+              <button
+                onClick={() => onSetNote(note.trim() || null)}
+                className="mt-1.5 rounded-lg border border-line-soft bg-white px-3 py-1 text-[12px] text-strong-alt hover:bg-rowhover"
+              >
+                Save note
+              </button>
+            </>
+          ) : (
+            <p className="whitespace-pre-line break-words">{node.note || "None"}</p>
+          )}
         </div>
+        {!canEdit && (
+          <p className="text-[12px] text-hint">
+            {node.id.startsWith("task:")
+              ? "Only an admin or the person who added this can change it."
+              : "Only an admin can change files."}
+          </p>
+        )}
       </div>
 
-      {removable && (
+      {editable && (
         <div className="border-t border-line px-4 py-3">
           <button
             onClick={onDelete}

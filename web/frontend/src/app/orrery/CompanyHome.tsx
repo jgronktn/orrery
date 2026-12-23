@@ -18,6 +18,8 @@ import {
   type ProposalRecord,
   type TimelineNode,
 } from "../../api/client";
+import { useAuth } from "../../auth/AuthContext";
+import { seesEverything } from "../../auth/roles";
 import { FileViewer, type PreviewFile } from "./FileViewer";
 import { FunctionFiles } from "./FunctionFiles";
 import { LoginVault } from "./LoginVault";
@@ -31,7 +33,8 @@ import { isActivity } from "./timelineScale";
 import { Conversation } from "./timelineSurface";
 
 // The company core (no function selected) routes to the executive assistant —
-// the cross-function agent. A selected function routes to its own agent.
+// the cross-function agent, for people who see every function. A selected
+// function routes to its own agent.
 const COMPANY_AGENT = "corporate";
 
 // Attached integrations docked under the map. The backend has no integration
@@ -60,6 +63,7 @@ export default function CompanyHome() {
   const [transferOpen, setTransferOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   // Faint connector lines from the PPI core to each attached-tool body. The
   // tools live in a sibling element (different coordinate space from the
@@ -261,7 +265,11 @@ export default function CompanyHome() {
   // Ask config: company core → the executive assistant (cross-function); a
   // function routes to its own agent. Agentless functions show a disabled bar
   // honestly reflecting `agent: null`.
-  const askAgent = selFn ? selFn.agent : COMPANY_AGENT;
+  const askAgent = selFn
+    ? selFn.agent
+    : seesEverything(user)
+      ? COMPANY_AGENT
+      : null;
   const askName = selFn
     ? selFn.name
     : `${company} · Executive Assistant`;
@@ -407,7 +415,11 @@ export default function CompanyHome() {
         />
       ) : (
         <div className="border-t border-line bg-paper px-4 py-4 text-[12px] text-hint">
-          No agent assigned to {selFn?.name} yet.
+          {selFn
+            ? `No agent assigned to ${selFn.name} yet.`
+            : home && fns.length === 0
+              ? "You don't have access to any functions yet. Ask an admin to add you."
+              : "Pick a function on the map to ask its agent."}
         </div>
       )}
     </aside>

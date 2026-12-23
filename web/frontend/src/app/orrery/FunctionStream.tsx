@@ -10,6 +10,8 @@ import {
   type ProposalRecord,
   type TimelineNode,
 } from "../../api/client";
+import { useAuth } from "../../auth/AuthContext";
+import { isAdmin } from "../../auth/roles";
 import { FileViewer, type PreviewFile } from "./FileViewer";
 import { FunctionFiles } from "./FunctionFiles";
 import { FunctionTimeline } from "./FunctionTimeline";
@@ -583,6 +585,7 @@ function ProjectsList({
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<Project | null>(null);
   const navigate = useNavigate();
+  const canChange = isAdmin(useAuth().user); // start and edit projects
 
   const load = useCallback(() => {
     api
@@ -637,7 +640,7 @@ function ProjectsList({
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
         {projects.length === 0 ? (
           <p className="px-5 py-6 text-[12.5px] leading-relaxed text-hint">
-            No projects yet — start one below.
+            {canChange ? "No projects yet — start one below." : "No projects yet."}
           </p>
         ) : (
           projects.map((p) =>
@@ -673,14 +676,16 @@ function ProjectsList({
                     )}
                   </span>
                 </button>
-                <button
-                  onClick={() => setEditing(p)}
-                  title="Edit project details"
-                  aria-label="Edit project details"
-                  className="grid h-6 w-6 shrink-0 place-items-center rounded text-hint opacity-0 hover:bg-line hover:text-strong group-hover:opacity-100"
-                >
-                  <PencilGlyph />
-                </button>
+                {canChange && (
+                  <button
+                    onClick={() => setEditing(p)}
+                    title="Edit project details"
+                    aria-label="Edit project details"
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded text-hint opacity-0 hover:bg-line hover:text-strong group-hover:opacity-100"
+                  >
+                    <PencilGlyph />
+                  </button>
+                )}
                 <span className="font-mono text-[14px] text-line-soft group-hover:text-hint">
                   ›
                 </span>
@@ -690,23 +695,25 @@ function ProjectsList({
         )}
       </div>
 
-      <div className="flex items-center gap-2 border-t border-line px-5 py-3">
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void create()}
-          placeholder="New project…"
-          className="min-w-0 flex-1 rounded-lg border border-line-soft bg-white px-3 py-1.5 text-[13px] text-ink outline-none placeholder:text-hint"
-        />
-        <button
-          onClick={() => void create()}
-          disabled={!name.trim()}
-          className="rounded-lg px-3 py-1.5 text-[12.5px] font-medium text-white disabled:opacity-40"
-          style={{ background: accent }}
-        >
-          Add
-        </button>
-      </div>
+      {canChange && (
+        <div className="flex items-center gap-2 border-t border-line px-5 py-3">
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void create()}
+            placeholder="New project…"
+            className="min-w-0 flex-1 rounded-lg border border-line-soft bg-white px-3 py-1.5 text-[13px] text-ink outline-none placeholder:text-hint"
+          />
+          <button
+            onClick={() => void create()}
+            disabled={!name.trim()}
+            className="rounded-lg px-3 py-1.5 text-[12.5px] font-medium text-white disabled:opacity-40"
+            style={{ background: accent }}
+          >
+            Add
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -7,6 +7,8 @@ import {
   type Shipment,
   type ShipmentIn,
 } from "../../api/client";
+import { useAuth } from "../../auth/AuthContext";
+import { isAdmin } from "../../auth/roles";
 import { todayISO } from "./timelineScale";
 
 // The Operations function's Shipping domain: the shipment log. People log
@@ -266,6 +268,9 @@ function ShipmentForm({
   onDeleted: () => void;
   onCancel: () => void;
 }) {
+  const canDetach = isAdmin(useAuth().user);
+  // Someone else's shipment: read it and add documents, nothing more.
+  const locked = initial !== null && !initial.can_edit;
   const [direction, setDirection] = useState<Direction>(
     (initial?.direction as Direction) ?? "outbound",
   );
@@ -322,15 +327,20 @@ function ShipmentForm({
       project_id: projectId || null,
     };
     try {
-      let saved = initial
-        ? await api.updateShipment(initial.id, body)
-        : await api.createShipment(body);
+      let saved = !initial
+        ? await api.createShipment(body)
+        : locked
+          ? initial
+          : await api.updateShipment(initial.id, body);
       // One request per file: the server caps each request (300 MB), so
       // several large CAD files never add up past it.
       for (const f of files) saved = await api.uploadShipmentDocs(saved.id, [f]);
+      setFiles([]);
+      setDocs(saved.documents ?? []);
       onSaved(saved);
     } catch (e) {
       setError(errText(e, "Could not save the shipment"));
+    } finally {
       setBusy(false);
     }
   };
@@ -357,7 +367,7 @@ function ShipmentForm({
   };
 
   const input =
-    "w-full rounded-lg border border-line-soft bg-white px-2.5 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-hint";
+    "w-full rounded-lg border border-line-soft bg-white px-2.5 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-hint disabled:bg-transparent disabled:opacity-100";
   const label =
     "mb-1 block font-mono text-[9.5px] uppercase tracking-[0.1em] text-faint";
 
@@ -365,12 +375,13 @@ function ShipmentForm({
     <div className="min-h-0 flex-1 overflow-y-auto bg-paper px-5 py-3.5">
       <div className="mb-3 flex items-center gap-2">
         <span className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-faint">
-          {initial ? "Edit shipment" : "Log shipment"}
+          {!initial ? "Log shipment" : locked ? "Shipment" : "Edit shipment"}
         </span>
         <div className="ml-auto flex overflow-hidden rounded-lg border border-line-soft">
           {(["outbound", "inbound"] as const).map((d) => (
             <button
               key={d}
+              disabled={locked}
               onClick={() => setDirection(d)}
               className="px-3 py-1 text-[12px]"
               style={
@@ -385,116 +396,126 @@ function ShipmentForm({
         </div>
       </div>
 
+      {locked && (
+        <p className="mb-3 text-[12px] text-hint">
+          Only an admin or the person who logged this shipment can change it. You
+          can still add documents.
+        </p>
+      )}
+
       <div className="grid grid-cols-3 gap-x-3 gap-y-2.5">
-        <label className="col-span-2">
-          <span className={label}>
-            {direction === "outbound" ? "Shipped to" : "Received from"}
-          </span>
-          <input
-            autoFocus
-            value={counterparty}
-            onChange={(e) => setCounterparty(e.target.value)}
-            placeholder="Vendor, customer, contract manufacturer…"
-            className={input}
-          />
-        </label>
-        <label>
-          <span className={label}>Status</span>
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value as Status)}
-            className={input}
-          >
-            {Object.entries(STATUS_LABEL).map(([v, l]) => (
-              <option key={v} value={v}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span className={label}>Ship date *</span>
-          <input
-            type="date"
-            value={shippedOn}
-            onChange={(e) => setShippedOn(e.target.value)}
-            className={input}
-          />
-        </label>
-        <label>
-          <span className={label}>
-            {direction === "outbound" ? "Delivered" : "Received"}
-          </span>
-          <input
-            type="date"
-            value={receivedOn}
-            onChange={(e) => setReceivedOn(e.target.value)}
-            className={input}
-          />
-        </label>
-        <label>
-          <span className={label}>PO / order ref</span>
-          <input
-            value={poRef}
-            onChange={(e) => setPoRef(e.target.value)}
-            className={input}
-          />
-        </label>
-        <label>
-          <span className={label}>Carrier</span>
-          <input
-            list="orrery-carriers"
-            value={carrier}
-            onChange={(e) => setCarrier(e.target.value)}
-            placeholder="UPS, FedEx, freight…"
-            className={input}
-          />
-          <datalist id="orrery-carriers">
-            {CARRIERS.map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
-        </label>
-        <label className="col-span-2">
-          <span className={label}>Tracking #</span>
-          <input
-            value={tracking}
-            onChange={(e) => setTracking(e.target.value)}
-            className={`${input} font-mono`}
-          />
-        </label>
-        <label className="col-span-3">
-          <span className={label}>Contents</span>
-          <input
-            value={contents}
-            onChange={(e) => setContents(e.target.value)}
-            placeholder="What shipped"
-            className={input}
-          />
-        </label>
-        <label>
-          <span className={label}>Project (optional)</span>
-          <select
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            className={input}
-          >
-            <option value="">—</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="col-span-2">
-          <span className={label}>Notes</span>
-          <input
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className={input}
-          />
-        </label>
+        <fieldset disabled={locked} className="contents">
+          <label className="col-span-2">
+            <span className={label}>
+              {direction === "outbound" ? "Shipped to" : "Received from"}
+            </span>
+            <input
+              autoFocus
+              value={counterparty}
+              onChange={(e) => setCounterparty(e.target.value)}
+              placeholder="Vendor, customer, contract manufacturer…"
+              className={input}
+            />
+          </label>
+          <label>
+            <span className={label}>Status</span>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as Status)}
+              className={input}
+            >
+              {Object.entries(STATUS_LABEL).map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className={label}>Ship date *</span>
+            <input
+              type="date"
+              value={shippedOn}
+              onChange={(e) => setShippedOn(e.target.value)}
+              className={input}
+            />
+          </label>
+          <label>
+            <span className={label}>
+              {direction === "outbound" ? "Delivered" : "Received"}
+            </span>
+            <input
+              type="date"
+              value={receivedOn}
+              onChange={(e) => setReceivedOn(e.target.value)}
+              className={input}
+            />
+          </label>
+          <label>
+            <span className={label}>PO / order ref</span>
+            <input
+              value={poRef}
+              onChange={(e) => setPoRef(e.target.value)}
+              className={input}
+            />
+          </label>
+          <label>
+            <span className={label}>Carrier</span>
+            <input
+              list="orrery-carriers"
+              value={carrier}
+              onChange={(e) => setCarrier(e.target.value)}
+              placeholder="UPS, FedEx, freight…"
+              className={input}
+            />
+            <datalist id="orrery-carriers">
+              {CARRIERS.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </label>
+          <label className="col-span-2">
+            <span className={label}>Tracking #</span>
+            <input
+              value={tracking}
+              onChange={(e) => setTracking(e.target.value)}
+              className={`${input} font-mono`}
+            />
+          </label>
+          <label className="col-span-3">
+            <span className={label}>Contents</span>
+            <input
+              value={contents}
+              onChange={(e) => setContents(e.target.value)}
+              placeholder="What shipped"
+              className={input}
+            />
+          </label>
+          <label>
+            <span className={label}>Project (optional)</span>
+            <select
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+              className={input}
+            >
+              <option value="">—</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="col-span-2">
+            <span className={label}>Notes</span>
+            <input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className={input}
+            />
+          </label>
+
+        </fieldset>
 
         {/* documents: drop zone + attached + queued */}
         <div className="col-span-3">
@@ -548,13 +569,15 @@ function ShipmentForm({
                   >
                     {d.name}
                   </a>
-                  <button
-                    onClick={() => void unlink(d.path)}
-                    title="Detach from this shipment (the file is kept)"
-                    className="text-[11px] text-hint hover:text-[#8a4a3c]"
-                  >
-                    detach
-                  </button>
+                  {canDetach && (
+                    <button
+                      onClick={() => void unlink(d.path)}
+                      title="Detach from this shipment (the file is kept)"
+                      className="text-[11px] text-hint hover:text-[#8a4a3c]"
+                    >
+                      detach
+                    </button>
+                  )}
                 </li>
               ))}
               {files.map((f, i) => (
@@ -587,7 +610,7 @@ function ShipmentForm({
       <div className="mt-3 flex items-center gap-2">
         <button
           onClick={() => void submit()}
-          disabled={busy || !shippedOn}
+          disabled={busy || !shippedOn || (locked && files.length === 0)}
           className="rounded-lg px-3.5 py-1.5 text-[12px] font-medium text-white disabled:opacity-40"
           style={{ background: accent }}
         >
@@ -595,9 +618,11 @@ function ShipmentForm({
             ? files.length
               ? "Saving + uploading…"
               : "Saving…"
-            : initial
-              ? "Save"
-              : "Log shipment"}
+            : !initial
+              ? "Log shipment"
+              : locked
+                ? "Add documents"
+                : "Save"}
         </button>
         <button
           onClick={onCancel}
@@ -606,6 +631,7 @@ function ShipmentForm({
           {initial ? "Close" : "Cancel"}
         </button>
         {initial &&
+          !locked &&
           (confirmDelete ? (
             <span className="ml-auto flex items-center gap-2 text-[12px] text-[#8a4a3c]">
               Delete this shipment? Its documents are kept.

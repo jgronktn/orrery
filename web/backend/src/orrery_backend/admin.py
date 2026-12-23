@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session as DbSession
 
 from . import accounts
+from .config import settings
 from .db import get_db
 from .models import User
 from .permissions import require_admin
@@ -57,7 +58,9 @@ def invite_user(body: AccountInviteIn, db: DbSession = Depends(get_db)) -> Accou
         )
     except accounts.AccountError as exc:
         raise _refused(exc)
-    return AccountInviteOut(user=_out(user), link=link)
+    return AccountInviteOut(
+        user=_out(user), link=link, valid_days=settings.invite_ttl_days
+    )
 
 
 @router.patch("/{user_id}", response_model=AccountOut)
@@ -79,6 +82,7 @@ def update_user(
 def reissue_link(user_id: uuid.UUID, db: DbSession = Depends(get_db)) -> PasswordLinkOut:
     """A new set-password link (invite expired, or a forgotten password)."""
     try:
-        return PasswordLinkOut(link=accounts.password_link(db, _get(user_id, db)))
+        link = accounts.password_link(db, _get(user_id, db))
     except accounts.AccountError as exc:
         raise _refused(exc)
+    return PasswordLinkOut(link=link, valid_days=settings.invite_ttl_days)

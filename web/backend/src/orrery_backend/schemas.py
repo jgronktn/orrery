@@ -75,6 +75,7 @@ class AccountInviteIn(BaseModel):
 class AccountInviteOut(BaseModel):
     user: AccountOut
     link: str  # one-use set-password link for the admin to pass on
+    valid_days: int
 
 
 class AccountUpdateIn(BaseModel):
@@ -85,6 +86,7 @@ class AccountUpdateIn(BaseModel):
 
 class PasswordLinkOut(BaseModel):
     link: str
+    valid_days: int
 
 
 class AgentSummary(BaseModel):
@@ -316,6 +318,7 @@ class TimelineNode(BaseModel):
     note: str | None = None
     direction: str | None = None  # email: "out" (sent) | "in" (received)
     function: str | None = None  # owning function key — set on the company union timeline
+    can_edit: bool = False  # may the person asking change or remove it
 
 
 class TimelineNoteIn(BaseModel):
@@ -461,5 +464,6 @@ class ShipmentOut(BaseModel):
     project_name: str | None = None
     folder: str
     documents: list[ShipmentDocOut] = []
+    can_edit: bool = False  # may the person asking change or delete it
     created_at: datetime
     updated_at: datetime

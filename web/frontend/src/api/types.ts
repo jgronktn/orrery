@@ -1372,6 +1372,8 @@ export interface components {
             user: components["schemas"]["AccountOut"];
             /** Link */
             link: string;
+            /** Valid Days */
+            valid_days: number;
         };
         /** AccountOut */
         AccountOut: {
@@ -1742,6 +1744,8 @@ export interface components {
         PasswordLinkOut: {
             /** Link */
             link: string;
+            /** Valid Days */
+            valid_days: number;
         };
         /** PasswordResetConfirmIn */
         PasswordResetConfirmIn: {
@@ -2049,6 +2053,11 @@ export interface components {
              */
             documents: components["schemas"]["ShipmentDocOut"][];
             /**
+             * Can Edit
+             * @default false
+             */
+            can_edit: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -2176,6 +2185,11 @@ export interface components {
             direction?: string | null;
             /** Function */
             function?: string | null;
+            /**
+             * Can Edit
+             * @default false
+             */
+            can_edit: boolean;
         };
         /** TimelineNoteIn */
         TimelineNoteIn: {

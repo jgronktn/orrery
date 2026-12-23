@@ -45,6 +45,7 @@ from .models import (
     User,
 )
 from .permissions import (
+    can_modify,
     can_see_function,
     can_see_project,
     is_admin,
@@ -275,7 +276,7 @@ def _email_direction(description: str | None) -> str:
     return "out" if addr.group(1).lower() in settings.company_domains else "in"
 
 
-def _doc_node(cat: Catalog) -> dict:
+def _doc_node(cat: Catalog, user: User) -> dict:
     """Render a cataloged timeline file as a timeline node, dated by occurred_at."""
     when = cat.occurred_at or cat.created_at
     return {
@@ -296,6 +297,7 @@ def _doc_node(cat: Catalog) -> dict:
         # Email direction (in/out) so the UI can place + label it; None for
         # non-email nodes.
         "direction": _email_direction(cat.description) if cat.type == "email" else None,
+        "can_edit": is_admin(user),
     }
 
 
@@ -364,9 +366,10 @@ def build_timeline(
     note_map = _catalog_note_map(db, container)
     for n in nodes:  # attach notes to native (git-scanned) file nodes
         n["note"] = note_map.get(n["id"][5:])
+        n["can_edit"] = is_admin(user)
 
     for cat in db.scalars(_container_catalog_stmt(container).where(Catalog.on_timeline.is_(True))):
-        nodes.append(_doc_node(cat))
+        nodes.append(_doc_node(cat, user))
 
     for t in db.scalars(select(Task).where(Task.project_id == container.id)):
         if t.due_date is not None:
@@ -392,6 +395,7 @@ def build_timeline(
                 "status": t.status,
                 "facet": t.facet,
                 "note": t.note,
+                "can_edit": can_modify(user, t.created_by),
             }
         )
 
@@ -405,7 +409,7 @@ def build_timeline(
         if not n["id"].startswith(f"file:{ops_shipments.SHIPMENTS_DIR}/")
     ]
     if can_see_function(user, ops_shipments.FUNCTION):
-        nodes += ops_shipments.timeline_nodes(container, db)
+        nodes += ops_shipments.timeline_nodes(container, user, db)
 
     if facet:
         nodes = [n for n in nodes if n.get("facet") == facet]
@@ -590,12 +594,14 @@ async def upload_document(
             return _doc_node(
                 _portal_ingest(
                     db, project, portal, data, file.filename, user, background_tasks
-                )
+                ),
+                user,
             )
     return _doc_node(
         ingest_timeline_drop(
             db, project, data, file.filename, user, background_tasks, dest_dir=dest_dir
-        )
+        ),
+        user,
     )
 
 

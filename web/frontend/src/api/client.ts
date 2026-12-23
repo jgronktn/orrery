@@ -34,6 +34,11 @@ export type Company = components["schemas"]["CompanyOut"];
 export type VaultLogin = components["schemas"]["VaultLoginOut"];
 export type VaultLoginIn = components["schemas"]["VaultLoginIn"];
 export type TransferItem = components["schemas"]["TransferItemOut"];
+export type Account = components["schemas"]["AccountOut"];
+export type AccountInviteIn = components["schemas"]["AccountInviteIn"];
+export type AccountInvite = components["schemas"]["AccountInviteOut"];
+export type AccountUpdateIn = components["schemas"]["AccountUpdateIn"];
+export type PasswordLink = components["schemas"]["PasswordLinkOut"];
 export type Shipment = components["schemas"]["ShipmentOut"];
 export type ShipmentIn = components["schemas"]["ShipmentIn"];
 
@@ -62,8 +67,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let detail = res.statusText;
     try {
-      const body = (await res.json()) as { detail?: string };
-      if (body.detail) detail = body.detail;
+      // A string, or for a field the server couldn't accept, a list of them.
+      const body = (await res.json()) as { detail?: string | { msg: string }[] };
+      if (typeof body.detail === "string") detail = body.detail;
+      else if (body.detail?.[0]) detail = body.detail[0].msg;
     } catch {
       /* non-JSON error body */
     }
@@ -345,6 +352,21 @@ export const api = {
     request<ProposalRecord>(`/api/approvals/${id}/approve`, { method: "POST" }),
   rejectProposal: (id: string) =>
     request<ProposalRecord>(`/api/approvals/${id}/reject`, { method: "POST" }),
+
+  // Accounts (admin only)
+  listAccounts: () => request<Account[]>("/api/admin/users"),
+  inviteAccount: (body: AccountInviteIn) =>
+    request<AccountInvite>("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateAccount: (id: string, body: AccountUpdateIn) =>
+    request<Account>(`/api/admin/users/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  accountLink: (id: string) =>
+    request<PasswordLink>(`/api/admin/users/${id}/link`, { method: "POST" }),
 
   // Credential-account vault (per-user "Account Logins"; metadata only)
   listLogins: () => request<VaultLogin[]>("/api/vault/logins"),

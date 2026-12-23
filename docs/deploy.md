@@ -110,7 +110,8 @@ docker compose -f docker-compose.prod.yml exec backend \
 ```
 
 It prints a one-use set-password link (valid 7 days). Links start with the first entry in
-`ORRERY_CORS_ORIGINS`. The same command manages everyone else:
+`ORRERY_CORS_ORIGINS`. After that, invite and manage everyone from the People page (avatar
+menu, admins only). The same command does it from the server:
 
 ```bash
 ... accounts list

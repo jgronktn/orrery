@@ -83,9 +83,13 @@ def require_admin(user: User = Depends(current_user)) -> User:
     return user
 
 
-def require_can_modify(user: User, created_by: uuid.UUID | None) -> None:
+def can_modify(user: User, created_by: uuid.UUID | None) -> bool:
     """Change or delete an item: an admin any item, everyone else their own."""
-    if not is_admin(user) and created_by != user.id:
+    return is_admin(user) or created_by == user.id
+
+
+def require_can_modify(user: User, created_by: uuid.UUID | None) -> None:
+    if not can_modify(user, created_by):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "you can only change items you added yourself"
         )

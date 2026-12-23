@@ -10,6 +10,8 @@ import {
   type Task,
   type TimelineNode,
 } from "../../api/client";
+import { useAuth } from "../../auth/AuthContext";
+import { isAdmin } from "../../auth/roles";
 import { FileViewer, type PreviewFile } from "./FileViewer";
 import { FunctionFiles } from "./FunctionFiles";
 import { LinkControls } from "./ProjectLinks";
@@ -35,6 +37,7 @@ import {
 export default function ProjectView() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
+  const admin = isAdmin(useAuth().user);
 
   const [project, setProject] = useState<Project | null>(null);
   const [nodes, setNodes] = useState<TimelineNode[]>([]);
@@ -442,13 +445,15 @@ export default function ProjectView() {
                       onUnlink={onUnlink}
                     />
                   </div>
-                  <LinkControls
-                    projectId={id}
-                    slug={project.slug}
-                    func={project.function ?? "engr"}
-                    projectFolders={folders}
-                    onChanged={() => setReloadToken((n) => n + 1)}
-                  />
+                  {admin && (
+                    <LinkControls
+                      projectId={id}
+                      slug={project.slug}
+                      func={project.function ?? "engr"}
+                      projectFolders={folders}
+                      onChanged={() => setReloadToken((n) => n + 1)}
+                    />
+                  )}
                 </>
               )}
             </div>
@@ -519,7 +524,9 @@ export default function ProjectView() {
             ) : (
               <OpenItems
                 tasks={tasks}
+                editable={new Set(nodes.filter((n) => n.can_edit).map((n) => n.id))}
                 approvals={projApprovals}
+                canDecide={admin}
                 accent={accent}
                 onSelect={(taskId) => setSelectedId(`task:${taskId}`)}
                 onComplete={(taskId) => void setTaskStatus(taskId, "done")}
@@ -543,14 +550,18 @@ export default function ProjectView() {
 
 function OpenItems({
   tasks,
+  editable,
   approvals,
+  canDecide,
   accent,
   onSelect,
   onComplete,
   onResolve,
 }: {
   tasks: Task[];
+  editable: Set<string>; // timeline ids this person may change
   approvals: ProposalRecord[];
+  canDecide: boolean;
   accent: string;
   onSelect: (taskId: string) => void;
   onComplete: (taskId: string) => void;
@@ -583,9 +594,14 @@ function OpenItems({
               >
                 <button
                   onClick={() => onComplete(t.id)}
-                  title="Mark done"
+                  disabled={!editable.has(`task:${t.id}`)}
+                  title={
+                    editable.has(`task:${t.id}`)
+                      ? "Mark done"
+                      : "Only an admin or the person who added this can mark it done"
+                  }
                   aria-label={`Mark "${t.title}" done`}
-                  className="grid h-[15px] w-[15px] shrink-0 place-items-center rounded-[4px] border"
+                  className="grid h-[15px] w-[15px] shrink-0 place-items-center rounded-[4px] border disabled:cursor-default disabled:opacity-40"
                   style={{ borderColor: color }}
                 >
                   <svg
@@ -593,7 +609,7 @@ function OpenItems({
                     height="9"
                     viewBox="0 0 12 12"
                     aria-hidden
-                    className="opacity-0 transition-opacity group-hover:opacity-100"
+                    className="opacity-0 transition-opacity group-hover:opacity-100 group-has-[:disabled]:hidden"
                     style={{ color }}
                   >
                     <path
@@ -628,20 +644,25 @@ function OpenItems({
             {approvals.map((p) => (
               <div key={p.id} className="px-5 py-2">
                 <div className="text-[12.5px] text-strong">{p.summary}</div>
-                <div className="mt-1 flex gap-2">
-                  <button
-                    onClick={() => onResolve(p.id, false)}
-                    className="rounded-lg border border-line-soft bg-white px-2.5 py-0.5 text-[11.5px] text-strong-alt hover:bg-rowhover"
-                  >
-                    Reject
-                  </button>
-                  <button
-                    onClick={() => onResolve(p.id, true)}
-                    className="rounded-lg bg-ink px-2.5 py-0.5 text-[11.5px] text-[#f6f4ef] hover:bg-ink-soft"
-                  >
-                    Approve
-                  </button>
+                <div className="mt-0.5 text-[11.5px] text-hint">
+                  {canDecide ? `Requested by ${p.requested_by}` : "Waiting for an admin"}
                 </div>
+                {canDecide && (
+                  <div className="mt-1 flex gap-2">
+                    <button
+                      onClick={() => onResolve(p.id, false)}
+                      className="rounded-lg border border-line-soft bg-white px-2.5 py-0.5 text-[11.5px] text-strong-alt hover:bg-rowhover"
+                    >
+                      Reject
+                    </button>
+                    <button
+                      onClick={() => onResolve(p.id, true)}
+                      className="rounded-lg bg-ink px-2.5 py-0.5 text-[11.5px] text-[#f6f4ef] hover:bg-ink-soft"
+                    >
+                      Approve
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>

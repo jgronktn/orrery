@@ -1,6 +1,8 @@
 import { useState } from "react";
 
 import type { ProposalRecord, TimelineNode } from "../../api/client";
+import { useAuth } from "../../auth/AuthContext";
+import { isAdmin } from "../../auth/roles";
 import { FunctionTimeline } from "./FunctionTimeline";
 import { ThinkingLabel } from "./ThinkingLabel";
 import { funcLabel, risk } from "./theme";
@@ -215,7 +217,8 @@ function OpenItemsBody({
   );
 }
 
-// Pending approvals list (the accordion's other section).
+// Pending approvals list (the accordion's other section). An admin sees
+// everyone's requests and decides; anyone else sees their own, waiting.
 function ApprovalsBody({
   approvals,
   funcOf,
@@ -232,6 +235,7 @@ function ApprovalsBody({
   onReject: (id: string) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const canDecide = isAdmin(useAuth().user);
   return (
     <>
       {approvals.length === 0 ? (
@@ -267,23 +271,34 @@ function ApprovalsBody({
               </button>
               {open === p.id && (
                 <div className="flex items-center justify-between gap-3 bg-paper px-5 py-2.5">
-                  <span className="font-mono text-[10px] text-hint">
+                  <span className="min-w-0 font-mono text-[10px] text-hint">
+                    {canDecide && (
+                      <span className="block truncate text-muted">
+                        Requested by {p.requested_by}
+                      </span>
+                    )}
                     {p.agent_id} · {p.kind} · {relAgo(Date.parse(p.created_at))}
                   </span>
-                  <span className="flex gap-2">
-                    <button
-                      onClick={() => onReject(p.id)}
-                      className="rounded-lg border border-line-soft bg-white px-3 py-1 text-[12px] text-strong-alt hover:bg-rowhover"
-                    >
-                      Reject
-                    </button>
-                    <button
-                      onClick={() => onApprove(p.id)}
-                      className="rounded-lg bg-ink px-3 py-1 text-[12px] text-[#f6f4ef] hover:bg-ink-soft"
-                    >
-                      Approve
-                    </button>
-                  </span>
+                  {canDecide ? (
+                    <span className="flex shrink-0 gap-2">
+                      <button
+                        onClick={() => onReject(p.id)}
+                        className="rounded-lg border border-line-soft bg-white px-3 py-1 text-[12px] text-strong-alt hover:bg-rowhover"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        onClick={() => onApprove(p.id)}
+                        className="rounded-lg bg-ink px-3 py-1 text-[12px] text-[#f6f4ef] hover:bg-ink-soft"
+                      >
+                        Approve
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="shrink-0 text-[12px] text-muted">
+                      Waiting for an admin
+                    </span>
+                  )}
                 </div>
               )}
             </div>

@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { FsTreeNode } from "../../api/client";
+import { useAuth } from "../../auth/AuthContext";
+import { isAdmin } from "../../auth/roles";
 import type { PreviewFile } from "./FileViewer";
 
 // Container filesystem panel (used by Company Home for a function and by the
 // Project page for a project). A vertical folder tree: single-click a file to
 // open it in the viewer; hover a file row for rename / move / delete; drop a
-// desktop file onto a folder to upload there; create / delete folders. The
+// desktop file onto a folder to upload there; create / delete folders. Everyone
+// can open and upload; changing what's there is the admin's. The
 // container is supplied via props (root prefix + tree/upload/op callbacks) so
 // the same panel serves both functions and projects.
 
 interface FileOps {
+  canChange: boolean; // show rename / move / delete / folder controls
   folders: string[];
   onRename: (path: string, newName: string) => void;
   onMove: (path: string, targetDir: string) => void;
@@ -62,6 +66,7 @@ export function FunctionFiles({
   // "panel" = fixed 520px left panel (Company Home); "fill" = fill its parent.
   variant?: "panel" | "fill";
 }) {
+  const canChange = isAdmin(useAuth().user);
   const [tree, setTree] = useState<FsTreeNode | null>(null);
   const [loading, setLoading] = useState(false);
   const [rootOver, setRootOver] = useState(false);
@@ -110,6 +115,7 @@ export function FunctionFiles({
 
   const children = tree?.children ?? [];
   const ops: FileOps = {
+    canChange,
     folders,
     onRename,
     onMove,
@@ -141,30 +147,32 @@ export function FunctionFiles({
           </span>
         </span>
         {busy && <span className="shrink-0 font-mono text-[9px] text-hint">adding…</span>}
-        <button
-          onClick={() => {
-            setRootDraft("");
-            setNewRoot(true);
-          }}
-          title="New folder"
-          className="ml-auto flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-[10px] uppercase text-[#50708a] hover:opacity-75"
-        >
-          <span className="grid h-6 w-6 place-items-center rounded-full border-2 border-[#50708a] bg-transparent">
-            <svg
-              width="11"
-              height="11"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="#50708a"
-              strokeWidth={2.3}
-              strokeLinecap="round"
-              aria-hidden
-            >
-              <path d="M8 2.6v10.8M2.6 8h10.8" />
-            </svg>
-          </span>
-          New folder
-        </button>
+        {canChange && (
+          <button
+            onClick={() => {
+              setRootDraft("");
+              setNewRoot(true);
+            }}
+            title="New folder"
+            className="ml-auto flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap font-mono text-[10px] uppercase text-[#50708a] hover:opacity-75"
+          >
+            <span className="grid h-6 w-6 place-items-center rounded-full border-2 border-[#50708a] bg-transparent">
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="#50708a"
+                strokeWidth={2.3}
+                strokeLinecap="round"
+                aria-hidden
+              >
+                <path d="M8 2.6v10.8M2.6 8h10.8" />
+              </svg>
+            </span>
+            New folder
+          </button>
+        )}
       </div>
 
       <div
@@ -306,7 +314,7 @@ function TreeNode({
               </span>
             )}
           </button>
-          {confirming ? (
+          {!ops.canChange ? null : confirming ? (
             <span className="flex shrink-0 items-center gap-1 text-[11px]">
               <span className="text-muted">Delete folder + contents?</span>
               <button
@@ -465,7 +473,7 @@ function FileRow({
         )}
       </button>
 
-      {isLink ? (
+      {!ops.canChange ? null : isLink ? (
         <span className="flex shrink-0 items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
           <IconBtn
             title="Unlink (the source file is kept)"

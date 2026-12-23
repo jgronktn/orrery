@@ -34,7 +34,7 @@ from ..db import get_db
 from ..functions_api import _resolve_stream
 from ..internal import AgentContext, agent_context
 from ..models import Project, Shipment, ShipmentDocument, User
-from ..permissions import can_see_project, require_admin, require_can_modify
+from ..permissions import can_modify, can_see_project, require_admin, require_can_modify
 from ..schemas import ShipmentDocOut, ShipmentIn, ShipmentOut
 
 FUNCTION = "ops"
@@ -89,6 +89,7 @@ def _to_out(row: Shipment, user: User, db: DbSession) -> ShipmentOut:
             ShipmentDocOut(path=d.doc_path, name=d.doc_path.rsplit("/", 1)[-1])
             for d in row.documents
         ],
+        can_edit=can_modify(user, row.created_by),
         created_at=row.created_at, updated_at=row.updated_at,
     )
 
@@ -297,7 +298,7 @@ def _label(row: Shipment) -> str:
     return f"{arrow} · {row.counterparty or 'unknown'} ({row.shipped_on.isoformat()})"
 
 
-def timeline_nodes(container: Project, db: DbSession) -> list[dict]:
+def timeline_nodes(container: Project, user: User, db: DbSession) -> list[dict]:
     """Shipment markers for a timeline: every shipment on the Operations
     stream; on a project, the shipments linked to it. Outbound sits at its ship
     date; inbound at its received date when known, else its ship date."""
@@ -332,6 +333,7 @@ def timeline_nodes(container: Project, db: DbSession) -> list[dict]:
                 "note": r.notes or None,
                 # Same in/out convention as email: outbound above, inbound below.
                 "direction": "out" if r.direction == "outbound" else "in",
+                "can_edit": can_modify(user, r.created_by),
             }
         )
     return nodes

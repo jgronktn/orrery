@@ -1,15 +1,11 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { useAuth } from "../../auth/AuthContext";
+import { isAdmin, roleLabel } from "../../auth/roles";
 import { initials } from "./time";
 
-const ROLE_LABEL: Record<string, string> = {
-  admin: "Admin",
-  partner: "Partner",
-  member: "Member",
-};
-
-// The avatar in the topbar: who you're signed in as, and Sign out.
+// The avatar in the topbar: who you're signed in as, People (admins), Sign out.
 export function AccountMenu() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
@@ -68,9 +64,18 @@ export function AccountMenu() {
                 {user.email}
               </div>
               <div className="mt-0.5 text-[12px] text-hint">
-                {ROLE_LABEL[user.role] ?? user.role}
+                {roleLabel(user.role)}
               </div>
             </div>
+            {isAdmin(user) && (
+              <Link
+                to="/people"
+                onClick={() => setOpen(false)}
+                className="mt-1 block w-full px-3 py-1.5 text-left text-[13px] text-strong hover:bg-rowhover"
+              >
+                People
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => void signOut()}

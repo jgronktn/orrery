@@ -217,7 +217,7 @@ async def upload_function_document(
     cat = projects.ingest_timeline_drop(
         db, stream, data, file.filename, user, background_tasks, dest_dir=dest_dir
     )
-    return projects._doc_node(cat)
+    return projects._doc_node(cat, user)
 
 
 def _validate_dir(key: str, dir: str | None) -> str | None:
