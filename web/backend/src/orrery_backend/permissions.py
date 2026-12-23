@@ -22,10 +22,13 @@ import uuid
 from fastapi import Depends, HTTPException, status
 
 from .auth import current_user
-from .functions import ACTIVE_FUNCTIONS
+from .functions import ACTIVE_FUNCTIONS, FALLBACK_AGENT, agent_for_function, function_for_agent
 from .models import Project, User
 
 ROLES: tuple[str, ...] = ("admin", "partner", "member")
+
+# The one agent that reads across every function.
+EXECUTIVE_AGENT = "corporate"
 
 # What an admin may grant a member. Corporate is admin/partner only.
 GRANTABLE_FUNCTIONS: tuple[str, ...] = tuple(k for k in ACTIVE_FUNCTIONS if k != "corp")
@@ -53,6 +56,24 @@ def can_see_function(user: User, function: str | None) -> bool:
 def can_see_project(user: User, project: Project) -> bool:
     """A project is visible to everyone who can see its function."""
     return sees_everything(user) or can_see_function(user, project.function)
+
+
+def can_use_agent(user: User, agent_id: str, container: Project | None = None) -> bool:
+    """An agent is open to whoever can see its function, so the executive
+    assistant (Corporate's agent) is admin/partner only. In a project whose
+    function has no agent, the fallback agent answers for anyone who can see the
+    project; what it may read is still limited to them (agent_scope)."""
+    if sees_everything(user):
+        return True
+    if can_see_function(user, function_for_agent(agent_id)):
+        return True
+    return (
+        agent_id == FALLBACK_AGENT
+        and container is not None
+        and container.kind == "project"
+        and agent_for_function(container.function) is None
+        and can_see_project(user, container)
+    )
 
 
 def require_admin(user: User = Depends(current_user)) -> User:

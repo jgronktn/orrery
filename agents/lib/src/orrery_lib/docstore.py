@@ -100,9 +100,13 @@ def search(
     container_id: str | None = None,
     container_kind: str | None = None,
     function: str | None = None,
+    functions: list[str] | None = None,
 ) -> list[DocHit]:
     """Semantic search over passages, optionally scoped to one container
-    (project_id), container_kind, and/or function. [] if empty."""
+    (project_id), container_kind, and/or function. `functions` limits it to any
+    of several (an empty list finds nothing; None = no limit). [] if empty."""
+    if functions is not None and not functions:
+        return []
     client = kb.get_client()
     if not client.collection_exists(DOCUMENTS_COLLECTION):
         return []
@@ -113,6 +117,8 @@ def search(
         must.append(models.FieldCondition(key="container_kind", match=models.MatchValue(value=container_kind)))
     if function is not None:
         must.append(models.FieldCondition(key="function", match=models.MatchValue(value=function)))
+    if functions is not None:
+        must.append(models.FieldCondition(key="function", match=models.MatchAny(any=functions)))
     flt = models.Filter(must=must) if must else None
     result = client.query_points(
         collection_name=DOCUMENTS_COLLECTION, query=kb._embed(query),

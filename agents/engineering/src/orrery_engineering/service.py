@@ -30,54 +30,12 @@ from orrery_lib.schema import (
 
 import logfire
 
+from orrery_lib.context import with_project_context
 from orrery_lib.filestore import build_reader
 from orrery_lib.pm import BackendClient
 
 from .agent import EngineeringDeps, _join_text, build_agent
 from .fetch import fetch_to_drafts
-
-
-_KIND_LABEL = {
-    "note": "note",
-    "decision": "decision",
-    "task": "action item",
-    "reminder": "reminder",
-    "milestone": "milestone",
-}
-
-
-def _with_project_context(
-    query: str, linked: list[dict], activities: list[dict]
-) -> str:
-    """Prepend a project-context preamble: the project's timeline items
-    (notes/decisions/action items) and its linked files, framed so the agent
-    uses these rather than the research log or documents."""
-    if not linked and not activities:
-        return query
-    parts: list[str] = ["[Project context]"]
-    if activities:
-        parts.append(
-            "Notes / decisions / action items / reminders / milestones the user "
-            "added to this project's timeline. When asked about the project's "
-            "notes, decisions, reminders, or action items, use THESE — they are "
-            "timeline items, NOT entries in the research log (research-log.md) or "
-            "the document files:"
-        )
-        for a in activities:
-            label = _KIND_LABEL.get(a.get("kind", ""), a.get("kind") or "item")
-            line = f"- [{label}] {a.get('title', '')}".rstrip()
-            if a.get("description"):
-                line += f": {a['description']}"
-            parts.append(line)
-    if linked:
-        parts.append(
-            "Files linked into this project (treat as project materials; read "
-            "them with read_file and cite their real path):"
-        )
-        parts += [f"- {lf['path']}" for lf in linked]
-    parts.append("")
-    parts.append(query)
-    return "\n".join(parts)
 
 
 def _to_message_history(turns: list[ConversationTurn]):
@@ -97,22 +55,24 @@ async def run_once(req: AgentRequest) -> AgentResponse:
     backend = None
     if req.callback is not None:
         backend = BackendClient(req.callback.backend_url, req.callback.token)
-    # Scope the file tools to the current container's folder (where dropped
-    # files + emails live) plus the engineering corpus. Outside a project the
-    # folder is absent, so the reader is engineering-only.
     folder = (req.project_context or {}).get("folder")
     linked = (req.project_context or {}).get("linked_files") or []
-    # Widen the reader with the specific files linked into this project — they
-    # may live in another function's corpus — so read_file can reach them.
+    # The backend decides what this run may read (req.scope): in a project, its
+    # folder plus the engineering corpus; on the Engineering page, the corpus plus
+    # every engineering project. Files linked into the project may live in another
+    # function's corpus, so they're added one by one.
     reader = build_reader(
-        [folder] if folder else [],
+        req.scope.folders,
         extra_paths=[lf["path"] for lf in linked],
+        also_readable=req.scope.also_readable,
     )
-    deps = EngineeringDeps(files=reader, backend=backend, linked=linked)
+    deps = EngineeringDeps(
+        files=reader, scope=req.scope, backend=backend, linked=linked
+    )
     agent = build_agent()
     history = _to_message_history(req.conversation_history)
     activities = (req.project_context or {}).get("activities") or []
-    query = _with_project_context(req.query, linked, activities)
+    query = with_project_context(req.query, linked, activities)
 
     # One span per agent run, carrying Orrery domain attributes; the PydanticAI
     # spans (loop, tokens, tool calls) nest underneath it.

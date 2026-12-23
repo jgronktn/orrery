@@ -10,10 +10,11 @@ hiccup must never block the task write.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 
 from orrery_lib import kb
 
-from .models import Task
+from .models import Project, Task, User
 
 _log = logging.getLogger("orrery.activities")
 
@@ -25,7 +26,16 @@ def _kb_text(task: Task) -> str:
     return body
 
 
-def index_task_kb(task: Task, *, container_name: str) -> None:
+def set_status(task: Task, status: str, user: User) -> None:
+    """Change an item's status, recording who finished it and when."""
+    if status != "done":
+        task.done_at = task.done_by = None
+    elif task.status != "done":
+        task.done_at, task.done_by = datetime.now(timezone.utc), user.id
+    task.status = status
+
+
+def index_task_kb(task: Task, container: Project) -> None:
     """(Re)index a task into `learnings` and store/refresh its point id on the
     row. The caller must commit afterwards to persist `kb_point_id`."""
     try:
@@ -34,8 +44,9 @@ def index_task_kb(task: Task, *, container_name: str) -> None:
         task.kb_point_id = kb.add(
             kb.LEARNINGS_COLLECTION,
             text=_kb_text(task),
-            source=f"{task.kind} · {container_name}",
+            source=f"{task.kind} · {container.name}",
             status="provisional",
+            functions=[container.function] if container.function else None,
         )
     except Exception:  # pragma: no cover - indexing is best-effort
         _log.exception("kb index failed for task %s", task.id)

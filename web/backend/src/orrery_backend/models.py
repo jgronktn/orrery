@@ -200,6 +200,14 @@ class Task(Base):
         ForeignKey("users.id"), nullable=True
     )
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # When it was marked done and by whom; cleared if reopened. NULL on items
+    # finished before this was recorded. Set through activities.set_status.
+    done_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    done_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

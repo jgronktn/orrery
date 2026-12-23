@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from orrery_lib import docstore, filestore
 
-from . import projectstore
+from . import functions, projectstore
 from .db import SessionLocal
 from .models import Catalog, Project
 
@@ -77,7 +77,8 @@ def scan_store() -> int:
         ):
             total += _scan_dir(
                 db, projectstore.project_dir(proj.slug),
-                container_kind="project", container_id=proj.id, function="engr",
+                container_kind="project", container_id=proj.id,
+                function=proj.function or functions.DEFAULT_PROJECT_FUNCTION,
             )
         print(f"cataloged {total} new files")
         return total

@@ -268,16 +268,20 @@ def _snippet(text: str, terms: list[str]) -> str:
 # ── search / read ───────────────────────────────────────────────────
 
 
-def search(root: Path, query: str, k: int = 5) -> list[FileHit]:
+def search(
+    root: Path, query: str, k: int = 5, *, deadline: float | None = None
+) -> list[FileHit]:
     """Filename + text-content search. All query terms must appear in the
     filename or — for cheap text formats (Markdown/txt/csv/eml) — the file's
     text. Filename matches rank higher. PDFs/Office docs match on filename only;
     their body is searchable via the semantic index (search_docs), so a keyword
-    search never re-extracts every PDF. Bounded by a time + file-count budget."""
+    search never re-extracts every PDF. Bounded by a file-count budget and by
+    `deadline` (time.monotonic(); defaults to the standard time budget)."""
     terms = [t for t in query.lower().split() if t]
     if not terms or not root.exists():
         return []
-    deadline = time.monotonic() + _SEARCH_TIME_BUDGET_S
+    if deadline is None:
+        deadline = time.monotonic() + _SEARCH_TIME_BUDGET_S
     scored: list[tuple[int, FileHit]] = []
     scanned = 0
     for p in root.rglob("*"):
@@ -405,12 +409,14 @@ class FileStoreReader:
     'engineering/specs/x.pdf', 'projects/leak-sensor/attachments/m.eml') so
     they are unambiguous across roots and consistent with the rest of the
     system. Access is bounded to the configured roots — the agent cannot read
-    outside them (other functions' folders stay invisible)."""
+    outside them (other functions' folders stay invisible). `readable` folders
+    can be opened by path too, but aren't searched or listed at the top level."""
 
-    def __init__(self, roots: list[Path] | Path):
+    def __init__(self, roots: list[Path] | Path, readable: list[Path] | None = None):
         if isinstance(roots, Path):
             roots = [roots]
         self.base = FILES_ROOT.resolve()
+        self.readable = [r.resolve() for r in readable or []]
         seen: set[Path] = set()
         self.roots: list[Path] = []
         for r in roots:
@@ -420,18 +426,25 @@ class FileStoreReader:
                 self.roots.append(rr)
 
     def _within_roots(self, p: Path) -> bool:
-        return any(p == r or r in p.parents for r in self.roots)
+        return any(p == r or r in p.parents for r in [*self.roots, *self.readable])
 
     def search(self, query: str, k: int = 5) -> list[FileHit]:
-        out: list[FileHit] = []
+        """Up to k hits, in root order. Every root's best hit gets a place before
+        any root's second, so one busy folder can't hide the others."""
+        deadline = time.monotonic() + _SEARCH_TIME_BUDGET_S  # shared by all roots
+        ranked: list[tuple[int, int, FileHit]] = []  # (rank within root, root, hit)
         seen: set[str] = set()
-        for r in self.roots:
-            for h in search(r, query, k=k):
+        for i, r in enumerate(self.roots):
+            for rank, h in enumerate(search(r, query, k=k, deadline=deadline)):
                 rel = str((r / h.path).relative_to(self.base))
                 if rel not in seen:
                     seen.add(rel)
-                    out.append(FileHit(path=rel, name=h.name, snippet=h.snippet))
-        return out[:k]
+                    hit = FileHit(path=rel, name=h.name, snippet=h.snippet)
+                    ranked.append((rank, i, hit))
+        best = [t for t in ranked if t[0] == 0]
+        rest = [t for t in ranked if t[0] > 0]
+        kept = sorted((best + rest)[:k], key=lambda t: (t[1], t[0]))
+        return [hit for _, _, hit in kept]
 
     def read(self, path: str) -> str:
         p = _resolve(self.base, path)
@@ -460,30 +473,22 @@ def build_engineering_reader() -> FileStoreReader:
 
 def build_reader(
     folders: list[str],
+    *,
     extra_paths: list[str] | None = None,
-    function_root: str = "engineering",
+    also_readable: list[str] | None = None,
 ) -> FileStoreReader:
-    """Reader over the given FILES_ROOT-relative folders (e.g. a project's
-    'projects/<slug>'), always including the agent's own function corpus
-    (`function_root`, default the engineering corpus). Used per-run to scope
-    the agent to the current container's files — where dropped documents and
-    emails land — plus its function's references.
+    """Reader over the given FILES_ROOT-relative folders (AgentScope.folders),
+    most relevant first. `extra_paths` are individual files (e.g. specs linked
+    into a project from another function's corpus) the agent can read exactly.
+    `also_readable` folders can be opened by path but aren't searched."""
 
-    `extra_paths` are individual FILES_ROOT-relative files (e.g. specs linked
-    into a project from another function's corpus) added as read-only roots, so
-    the agent can read exactly those files even when they live outside the
-    scoped folders."""
-    roots: list[Path] = []
-    for f in folders:
-        cleaned = (f or "").strip().strip("/")
-        if cleaned:
-            roots.append(FILES_ROOT / cleaned)
-    roots.append(FILES_ROOT / function_root)
-    for p in extra_paths or []:
-        cleaned = (p or "").strip().strip("/")
-        if cleaned:
-            roots.append(FILES_ROOT / cleaned)
-    return FileStoreReader(roots)
+    def under_root(paths: list[str] | None) -> list[Path]:
+        cleaned = ((p or "").strip().strip("/") for p in paths or [])
+        return [FILES_ROOT / p for p in cleaned if p]
+
+    return FileStoreReader(
+        under_root(folders) + under_root(extra_paths), readable=under_root(also_readable)
+    )
 
 
 def build_global_reader() -> FileStoreReader:

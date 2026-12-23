@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session as DbSession
 from orrery_lib import docstore, filestore
 
 from . import commit_path, functions, projectstore
-from .activities import index_task_kb, unindex_task_kb
+from .activities import index_task_kb, set_status, unindex_task_kb
 from .config import settings
 from .auth import current_user
 from .db import get_db
@@ -76,10 +76,6 @@ from .schemas import (
     TimelineNode,
     TimelineNoteIn,
 )
-
-# Project files are cataloged under the engineering function for now.
-# Cross-functional per-file function tagging arrives later.
-_PROJECT_FUNCTION = "engr"
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -142,7 +138,11 @@ def create_project(
     slug = unique_slug(db, body.name)
     # A project belongs to the function it was created under, so it only shows
     # on that function's page. Defaults to engineering if unspecified/unknown.
-    fn = body.function if body.function in functions.ACTIVE_FUNCTIONS else _PROJECT_FUNCTION
+    fn = (
+        body.function
+        if body.function in functions.ACTIVE_FUNCTIONS
+        else functions.DEFAULT_PROJECT_FUNCTION
+    )
     project = Project(
         name=body.name,
         slug=slug,
@@ -156,7 +156,7 @@ def create_project(
     # A project is cross-functional; it engages its own function's agent
     # (engineering for agent-less functions), so that agent's PM/research-log
     # callbacks are allowed here.
-    agent_id = functions.agent_for_function(fn) or "engineering"
+    agent_id = functions.agent_for_function(fn) or functions.FALLBACK_AGENT
     db.add(
         ProjectAgent(
             project_id=project.id, agent_id=agent_id, role="primary",
@@ -536,7 +536,7 @@ def ingest_timeline_drop(
         node_type = projectstore._type_for_ext(ext)
         title = filename
     return commit_path.add_file(
-        db, project=container, function=_PROJECT_FUNCTION, data=data,
+        db, project=container, data=data,
         filename=filename, file_type=node_type, ext=ext or None,
         source="timeline_drop", uploader=uploader, title=title,
         description=description, occurred_at=occurred, on_timeline=True,
@@ -816,7 +816,7 @@ def create_task(
     db.add(task)
     db.commit()
     db.refresh(task)
-    index_task_kb(task, container_name=container.name)  # → agent-searchable
+    index_task_kb(task, container)  # → agent-searchable
     db.commit()
     return task
 
@@ -858,7 +858,7 @@ def update_task(
     if task is None or task.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
     require_can_modify(user, task.created_by)
-    task.status = body.status
+    set_status(task, body.status, user)
     task.synthesized = "pending"  # flag for the next synthesis pass
     db.commit()
     db.refresh(task)
@@ -920,7 +920,7 @@ async def upload_task_document(
     filename = file.filename or "upload"
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     cat = commit_path.add_file(
-        db, project=project, function=_PROJECT_FUNCTION, data=data,
+        db, project=project, data=data,
         filename=filename, file_type=projectstore._type_for_ext(ext), ext=ext or None,
         source="upload", uploader=user, title=filename,
         on_timeline=False, background_tasks=background_tasks,

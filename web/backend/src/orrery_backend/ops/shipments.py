@@ -235,7 +235,7 @@ async def upload_shipment_documents(
     for filename, data in payloads:
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         cat = commit_path.add_file(
-            db, project=stream, function=FUNCTION, data=data, filename=filename,
+            db, project=stream, data=data, filename=filename,
             file_type=projectstore._type_for_ext(ext), ext=ext or None,
             source="upload", uploader=user, title=filename,
             description=f"Shipment document: {_label(row)}",

@@ -604,11 +604,45 @@ auto-executes), and an agent's callbacks are checked against the person it's wor
 A new route that changes or removes something must depend on `require_admin` or call
 `require_can_modify`.
 
-Shipping in four steps. Steps 1 (visibility) and 2 (adds only) are done. Still open:
-agents can quote functions the person can't see (step 3), and the UI still shows controls
-they can't use (step 4).
+Shipping in four steps. Steps 1 (visibility), 2 (adds only) and 3 (agents, next entry)
+are done. Still open: the UI shows controls people can't use, and accounts are managed
+from the command line (step 4).
 
 Would reconsider when: someone needs one project without its whole function.
+
+---
+
+## 2026-12-22 — Agents share a function's records, and stay inside it
+
+Anyone with access to an agent should be able to pick up where the last person left off,
+and nobody should learn through an agent what they couldn't open themselves.
+
+**What a run may read.** The backend works out an `AgentScope` for each run
+(`agent_scope.py`) from who is asking, which agent, and where; the agent's file reader,
+document search and saved-fact search all stay inside it. The default scope is nothing.
+Engineering and Operations read their own function and every project under it, whoever
+asks, admin included. In a project whose function has no agent, Engineering answers from
+that project and its function, plus Engineering's own material only if the person can see
+it. The executive assistant reads everything, so it is open to admins and partners only.
+
+**Shared records, private chats.** Conversations stay private to each person. What the
+next person sees is what got recorded: files, timeline items, research logs, shipments and
+saved facts. `get_status_and_history` (`history.py`) assembles those into where things
+stand and who did what when. Agents offer to record a decision or finding made in chat,
+and record it only on a yes. `tasks.done_at` / `done_by` exist for this; items finished
+earlier have no date because nobody recorded one.
+
+**Labels.** Saved facts carry the functions they drew on, and a search returns a fact only
+if the run covers all of them. `labels.py` labels older entries at startup; one it can't
+place is findable only through the executive assistant. Project files used to be labeled
+Engineering whatever their project; the migration corrects that.
+
+**No transaction across an agent call.** `send_message` commits before it waits for the
+agent. It used to hold a new conversation's row locked for the whole wait, so a second
+message from the same person blocked the event loop and froze the backend for everyone.
+
+Would reconsider when: a function needs to share some records with another function
+without a project linking them.
 
 ## Where we left off (2026-06-26)
 
@@ -658,7 +692,7 @@ pushed to `github.com/jgronktn/orrery`.
 
 **Next (per CLAUDE.md):** Gmail/email integration (inbox view, thread→project
 assignment with KB ingestion, outbound Gmail drafts); cross-agent querying for
-the EA + founder/CEO/CFO role-gating; and real Postmark email delivery (still a
+the EA; and real Postmark email delivery (still a
 console sender today).
 
 **Things that may surprise a fresh reader:**

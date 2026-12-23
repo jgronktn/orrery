@@ -50,17 +50,38 @@ class Proposal(BaseModel):
 
 class AgentCallback(BaseModel):
     """Lets the agent call back into the backend's /internal/agent API for
-    project-scoped PM + research-log ops. The token encodes
-    (user, agent, project); the backend enforces project_agents."""
+    PM + research-log ops and the status lookup. The token encodes (user, agent,
+    project or none); the backend enforces project_agents and the user's access."""
 
     token: str
     backend_url: str
+
+
+class AgentScope(BaseModel):
+    """What one run may read. The backend works it out from who is asking and
+    which agent they're using; the agent stays inside it. Defaults to nothing."""
+
+    everything: bool = False  # the executive assistant: no limit
+    # Functions whose documents and saved facts the run may search. Facts it
+    # saves are labeled with these, so only people who can see all of them can
+    # ever get the fact back.
+    functions: list[str] = Field(default_factory=list)
+    # Folders (store-relative) the file tools search and browse, most relevant first.
+    folders: list[str] = Field(default_factory=list)
+    # Folders the run may open by path but doesn't search or list at the top level.
+    also_readable: list[str] = Field(default_factory=list)
+
+    @property
+    def only_functions(self) -> list[str] | None:
+        """The filter for docstore.search / kb.search. None = no limit."""
+        return None if self.everything else self.functions
 
 
 class AgentRequest(BaseModel):
     query: str
     conversation_history: list[ConversationTurn] = Field(default_factory=list)
     project_context: dict | None = None
+    scope: AgentScope = Field(default_factory=AgentScope)
     callback: AgentCallback | None = None
     # Correlation id minted by the backend per run, tagged on the agent-run
     # span and stored on any proposal the run produces — links run → proposal →

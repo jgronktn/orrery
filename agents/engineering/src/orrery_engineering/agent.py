@@ -28,6 +28,7 @@ from orrery_lib import NotConfiguredError, docstore, kb, pm
 from orrery_lib.filestore import FileStoreReader, build_engineering_reader
 from orrery_lib.gateway import build_model
 from orrery_lib.pm import BackendClient
+from orrery_lib.schema import AgentScope
 
 from .config import ENGINEERING_CONFIG_PATH, load_instructions
 from . import websearch
@@ -45,8 +46,11 @@ class EngineeringDeps:
     invokes the separate fetch module. Empty for one-shot ask/draft."""
 
     files: FileStoreReader
-    # Set when running inside a project conversation: a client for the
-    # backend's /internal/agent API (tasks + research log). None otherwise.
+    # What this run may read; also labels the facts it saves. The backend sets it
+    # per run (service.run_once); the CLI default is the engineering function.
+    scope: AgentScope = field(default_factory=lambda: AgentScope(functions=["engr"]))
+    # A client for the backend's /internal/agent API (status, tasks, research
+    # log). None when run from the CLI.
     backend: BackendClient | None = None
     pending_saves: list[dict] = field(default_factory=list)
     # Files linked into this project: {path (real, for reading), name,
@@ -70,8 +74,8 @@ def build_agent() -> Agent[EngineeringDeps, str]:
         ctx: RunContext[EngineeringDeps], query: str, k: int = 5
     ) -> list[dict] | str:
         """Search the documents you can see (specs, SOWs, design docs,
-        testing checklists, certifications, templates, and — inside a
-        project conversation — that project's own files and emails) by
+        testing checklists, certifications, templates, and the files and emails
+        of the current project or, outside one, of every engineering project) by
         keyword. Matches filenames and the text content of
         Markdown/text/Word/email(.eml) files (PDFs match by filename only).
         Use this FIRST for any question about what's documented. Returns up
@@ -91,8 +95,9 @@ def build_agent() -> Agent[EngineeringDeps, str]:
     ) -> list[dict] | str:
         """List the contents of a folder in the document store. Omit `path`
         (or pass '') to see the top-level folders you can reach — the
-        engineering corpus and, in a project conversation, that project's
-        folder ('projects/<slug>'). Pass a folder `path` (e.g.
+        engineering corpus plus the current project's folder
+        ('projects/<slug>') or, outside a project, every engineering project's.
+        Pass a folder `path` (e.g.
         'projects/leak-sensor/attachments' or 'engineering/specs') to list it.
         Returns each entry's `name`, `type` ('dir' or 'file'), and `path` —
         feed a file path to read_file, or a folder path back into
@@ -148,11 +153,11 @@ def build_agent() -> Agent[EngineeringDeps, str]:
         ctx: RunContext[EngineeringDeps], query: str, k: int = 5
     ) -> list[dict]:
         """Search source documents (the catalog-backed `documents` index) by
-        semantic similarity. Returns up to k hits with the passage text, its
-        file path, and a relevance score. Empty list = nothing relevant
-        indexed. Read-only.
+        semantic similarity, across engineering and its projects. Returns up to
+        k hits with the passage text, its file path, and a relevance score.
+        Empty list = nothing relevant indexed. Read-only.
         """
-        hits = docstore.search(query, k=k)
+        hits = docstore.search(query, k=k, functions=ctx.deps.scope.only_functions)
         return [
             {"text": h.text, "source": h.path, "relevance": round(h.score, 3)}
             for h in hits
@@ -168,7 +173,9 @@ def build_agent() -> Agent[EngineeringDeps, str]:
         ('provisional' = unreviewed; 'curated' = human-blessed). Weight
         provisional hits carefully. Read-only.
         """
-        hits = kb.search(kb.LEARNINGS_COLLECTION, query, k=k)
+        hits = kb.search(
+            kb.LEARNINGS_COLLECTION, query, k=k, functions=ctx.deps.scope.only_functions
+        )
         return [
             {
                 "text": h.text,
@@ -192,7 +199,8 @@ def build_agent() -> Agent[EngineeringDeps, str]:
         restatements of a document.
         """
         point_id = kb.add(
-            kb.LEARNINGS_COLLECTION, text=text, source=source, status="provisional"
+            kb.LEARNINGS_COLLECTION, text=text, source=source, status="provisional",
+            functions=ctx.deps.scope.functions,
         )
         # The return value steers the model's next step: saving is silent
         # bookkeeping and must NOT become the user-facing answer.

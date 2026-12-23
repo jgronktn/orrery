@@ -1,12 +1,13 @@
-"""Project-management + research-log tools shared by ALL agents.
+"""Project-management, research-log + status tools shared by ALL agents.
 
 These are thin clients over the backend's /internal/agent API (the agent
 has no database access; the backend owns Postgres state and enforces
 project_agents). Any agent calls `pm.register(agent)` to inherit them.
 
 They operate on the CURRENT project (encoded in the callback token the
-backend minted for this run). Outside a project conversation there's no
-backend client, and the tools say so instead of failing.
+backend minted for this run), except get_status_and_history, which covers
+everything the agent can see from where it was asked. With no backend client
+(the CLI), the tools say so instead of failing.
 """
 from __future__ import annotations
 
@@ -39,6 +40,9 @@ class BackendClient:
     async def get(self, path: str, params: dict | None = None):
         """GET any /internal/agent route (e.g. a domain's read route)."""
         return await self._req("GET", path, params=params)
+
+    async def status(self, params: dict):
+        return await self._req("GET", "/internal/agent/status", params=params)
 
     async def list_tasks(self):
         return await self._req("GET", "/internal/agent/tasks")
@@ -81,8 +85,41 @@ def _err(exc: Exception) -> str:
 
 
 def register(agent, *, default_log_section: str = "Engineering") -> None:
-    """Add the PM + research-log tools to an agent. `default_log_section` is
-    the agent's function section in the research log (e.g. 'Engineering')."""
+    """Add the PM, research-log + status tools to an agent. `default_log_section`
+    is the agent's function section in the research log (e.g. 'Engineering')."""
+
+    @agent.tool
+    async def get_status_and_history(
+        ctx: RunContext,
+        project: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+    ) -> dict | str:
+        """Where things stand and how they got there, from EVERYONE's work. Use
+        this FIRST for any "status", "update", "catch me up", "what's open",
+        "what happened", "who did", or "where did we leave off" question.
+
+        On a function's page it covers the function and all its projects; in a
+        project, that project; for the executive assistant, the whole company.
+        `project` narrows it to one project by name. `since` / `until` (ISO
+        YYYY-MM-DD) bound the history.
+
+        Returns `areas` (each function/project with its item counts and folder),
+        `open_items` (unfinished action items, reminders, milestones and
+        shipments; `overdue` is set when past due), `history` (newest first:
+        when, who, what — notes, decisions, items added and finished, research
+        log entries, files added/changed/deleted, shipments), and `file_notes`.
+        Times are UTC. If `history_left_out` is above 0, older entries were cut:
+        call again with `until` to page back. `research_logs` lists the log files;
+        read_file one for anything written in it by hand. Read-only."""
+        be = _client(ctx)
+        if be is None:
+            return NO_PROJECT
+        params = {"project": project, "since": since, "until": until}
+        try:
+            return await be.status({k: v for k, v in params.items() if v})
+        except Exception as exc:
+            return _err(exc)
 
     @agent.tool
     async def list_project_tasks(

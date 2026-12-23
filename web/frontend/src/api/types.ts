@@ -847,7 +847,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run Agent */
+        /**
+         * Run Agent
+         * @description Send an agent a raw request, for testing. Admin only: the caller writes
+         *     the request's scope, so it could ask for anything.
+         */
         post: operations["run_agent_api_agents__agent_id__run_post"];
         delete?: never;
         options?: never;
@@ -939,6 +943,27 @@ export interface paths {
         put?: never;
         /** Reject */
         post: operations["reject_api_approvals__proposal_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/agent/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status And History
+         * @description Where everything in view stands and how it got there, from everyone's
+         *     work. `project` narrows it to the containers whose name matches.
+         */
+        get: operations["status_and_history_internal_agent_status_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1385,8 +1410,8 @@ export interface components {
         /**
          * AgentCallback
          * @description Lets the agent call back into the backend's /internal/agent API for
-         *     project-scoped PM + research-log ops. The token encodes
-         *     (user, agent, project); the backend enforces project_agents.
+         *     PM + research-log ops and the status lookup. The token encodes (user, agent,
+         *     project or none); the backend enforces project_agents and the user's access.
          */
         AgentCallback: {
             /** Token */
@@ -1404,6 +1429,7 @@ export interface components {
             project_context?: {
                 [key: string]: unknown;
             } | null;
+            scope?: components["schemas"]["AgentScope"];
             callback?: components["schemas"]["AgentCallback"] | null;
             /** Request Id */
             request_id?: string | null;
@@ -1416,6 +1442,24 @@ export interface components {
             artifacts?: components["schemas"]["Artifact"][];
             /** Proposals */
             proposals?: components["schemas"]["Proposal"][];
+        };
+        /**
+         * AgentScope
+         * @description What one run may read. The backend works it out from who is asking and
+         *     which agent they're using; the agent stays inside it. Defaults to nothing.
+         */
+        AgentScope: {
+            /**
+             * Everything
+             * @default false
+             */
+            everything: boolean;
+            /** Functions */
+            functions?: string[];
+            /** Folders */
+            folders?: string[];
+            /** Also Readable */
+            also_readable?: string[];
         };
         /** AgentSummary */
         AgentSummary: {
@@ -4141,6 +4185,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_and_history_internal_agent_status_get: {
+        parameters: {
+            query?: {
+                project?: string | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

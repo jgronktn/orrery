@@ -75,6 +75,12 @@ def facets_for(function: str | None) -> list[str]:
 ACTIVE_FUNCTIONS: tuple[str, ...] = ("corp", "engr", "it", "hr", "acct", "ops")
 
 
+# A project created without a (known) function belongs to this one.
+DEFAULT_PROJECT_FUNCTION = "engr"
+# Answers in projects whose function has no agent of its own.
+FALLBACK_AGENT = "engineering"
+
+
 def agent_for_function(function: str | None) -> str | None:
     f = FUNCTIONS.get(function or "")
     return f.agent_id if f else None

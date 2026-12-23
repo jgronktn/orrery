@@ -23,21 +23,20 @@ from orrery_lib.schema import (
     Risk,
 )
 
+from .agent_scope import scope_for, visible_links
 from .auth import current_user
 from .config import settings
 from .db import get_db
 from .governance import classify, execute_proposal
 from .models import (
-    Catalog,
     Conversation,
     Message,
     Project,
-    ProjectDocumentLink,
     ProposalRecord,
     Task,
     User,
 )
-from .permissions import is_admin
+from .permissions import can_use_agent, is_admin, require_admin
 from .projects import _container_rel_root, get_container
 from .schemas import AgentSummary, MessageOut, SendMessageIn
 from .security import sign_agent_callback
@@ -88,13 +87,11 @@ def list_agents(user: User = Depends(current_user)) -> list[AgentSummary]:
 
 @router.post("/{agent_id}/run", response_model=AgentResponse)
 async def run_agent(
-    agent_id: str, req: AgentRequest, user: User = Depends(current_user)
+    agent_id: str, req: AgentRequest, _: User = Depends(require_admin)
 ) -> AgentResponse:
-    agent = REGISTRY.get(agent_id)
-    if agent is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown agent")
-    # Per-user agent permissions are a later step; any authenticated user
-    # may use engineering for now.
+    """Send an agent a raw request, for testing. Admin only: the caller writes
+    the request's scope, so it could ask for anything."""
+    agent = _require_agent(agent_id)
     try:
         async with httpx.AsyncClient(timeout=300.0) as client:
             resp = await client.post(f"{agent.url}/run", json=req.model_dump())
@@ -108,8 +105,9 @@ async def run_agent(
 
 # ── Persisted, project-scoped conversation ──────────────────────────
 # Conversation state lives in Postgres (the agent stays stateless): one
-# conversation per (user, agent, project); project_id=None is the global
-# context (placeholder for the future EA).
+# conversation per (user, agent, project); project_id=None is the company-wide
+# context (the executive assistant). Conversations are private to the user: the
+# next person picks up from what was recorded (history.py), not from the chat.
 
 
 def _require_agent(agent_id: str) -> AgentDescriptor:
@@ -117,6 +115,39 @@ def _require_agent(agent_id: str) -> AgentDescriptor:
     if agent is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown agent")
     return agent
+
+
+def _require_access(user: User, agent_id: str, container: Project | None) -> None:
+    if not can_use_agent(user, agent_id, container):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "you don't have access to this agent"
+        )
+
+
+def _recent_activities(project: Project, db: DbSession, limit: int = 50) -> list[dict]:
+    """The project's newest timeline items, with who did what and when."""
+    tasks = db.scalars(
+        select(Task)
+        .where(Task.project_id == project.id)
+        .order_by(Task.created_at.desc())
+        .limit(limit)
+    ).all()
+    names = dict(db.execute(select(User.id, User.display_name)).all())
+    return [
+        {
+            "kind": t.kind,
+            "title": t.title,
+            "description": t.description,
+            "note": t.note,
+            "status": t.status,
+            "due_date": t.due_date.isoformat() if t.due_date else None,
+            "added_by": names.get(t.created_by),
+            "added_on": t.created_at.date().isoformat(),
+            "done_by": names.get(t.done_by),
+            "done_on": t.done_at.date().isoformat() if t.done_at else None,
+        }
+        for t in tasks
+    ]
 
 
 def _find_conversation(
@@ -141,8 +172,8 @@ def get_messages(
     db: DbSession = Depends(get_db),
 ) -> list[Message]:
     _require_agent(agent_id)
-    if project_id is not None:
-        get_container(project_id, user, db)
+    container = get_container(project_id, user, db) if project_id is not None else None
+    _require_access(user, agent_id, container)
     conv = _find_conversation(db, user, agent_id, project_id)
     return list(conv.messages) if conv else []
 
@@ -159,72 +190,42 @@ async def send_message(
     # any proposal it produces, so spend can be sliced by governance outcome.
     request_id = str(uuid.uuid4())
 
+    container: Project | None = None
+    links: list[dict] = []
     project_context: dict | None = None
-    callback: AgentCallback | None = None
     if body.project_id is not None:
-        project = get_container(body.project_id, user, db)
+        container = get_container(body.project_id, user, db)
+    _require_access(user, agent_id, container)
+    if container is not None:
         project_context = {
-            "project_id": str(body.project_id),
-            "project_name": project.name if project else None,
-            # The container's FILES_ROOT-relative folder, so the agent can scope
-            # its file tools to this project/stream (where dropped files + emails
-            # live) rather than only the engineering corpus.
-            "folder": _container_rel_root(project) if project else None,
+            "project_id": str(container.id),
+            "project_name": container.name,
+            "folder": _container_rel_root(container),
         }
-        # Files linked into this project (references to function-corpus files):
-        # give the agent their real paths so it treats them as project context
-        # and can read them, even from another function's corpus. Skip stale
-        # links whose source file is gone from the catalog.
-        if project is not None and project.kind == "project":
-            link_rows = db.execute(
-                select(
-                    ProjectDocumentLink.doc_path, ProjectDocumentLink.target_dir
-                ).where(ProjectDocumentLink.project_id == project.id)
-            ).all()
-            if link_rows:
-                paths = [r.doc_path for r in link_rows]
-                existing = set(
-                    db.scalars(select(Catalog.path).where(Catalog.path.in_(paths)))
-                )
-                linked = [
-                    {
-                        "path": r.doc_path,
-                        "name": r.doc_path.rsplit("/", 1)[-1],
-                        # The project folder the link appears in (so the agent's
-                        # list_directory can show it there).
-                        "target_dir": r.target_dir,
-                    }
-                    for r in link_rows
-                    if r.doc_path in existing
-                ]
-                if linked:
-                    project_context["linked_files"] = linked
+        if container.kind == "project":
+            # Files linked in from a function's corpus: give the agent their real
+            # paths so it treats them as project context and can read them.
+            links = visible_links(container, user, db)
+            if links:
+                project_context["linked_files"] = links
             # Timeline items (notes / decisions / action items / reminders /
             # milestones) on this project — so the agent answers about the
             # project's notes/decisions from these, not the research log or files.
-            task_rows = db.execute(
-                select(Task.kind, Task.title, Task.description)
-                .where(Task.project_id == project.id)
-                .order_by(Task.created_at.desc())
-                .limit(50)
-            ).all()
-            if task_rows:
-                project_context["activities"] = [
-                    {"kind": t.kind, "title": t.title, "description": t.description}
-                    for t in task_rows
-                ]
-        # Mint a short-lived callback token so the agent can reach the
-        # /internal/agent API (tasks + research log) for this project.
-        token = sign_agent_callback(
+            activities = _recent_activities(container, db)
+            if activities:
+                project_context["activities"] = activities
+    # A short-lived callback token, so the agent can look up status and (inside a
+    # function or project) work with its items and research log.
+    callback = AgentCallback(
+        token=sign_agent_callback(
             {
                 "user_id": str(user.id),
                 "agent_id": agent_id,
-                "project_id": str(body.project_id),
+                "project_id": str(container.id) if container else None,
             }
-        )
-        callback = AgentCallback(
-            token=token, backend_url=settings.backend_internal_url
-        )
+        ),
+        backend_url=settings.backend_internal_url,
+    )
 
     conv = _find_conversation(db, user, agent_id, body.project_id)
     if conv is None:
@@ -241,9 +242,14 @@ async def send_message(
         query=body.query,
         conversation_history=history,
         project_context=project_context,
+        scope=scope_for(user, agent_id, container, links, db),
         callback=callback,
         request_id=request_id,
     )
+    # End the transaction before the (possibly minutes-long) wait. Held open, a
+    # new conversation's row stays locked, and a second message from the same
+    # person would block the event loop, and with it the whole backend, for good.
+    db.commit()
     try:
         async with httpx.AsyncClient(timeout=300.0) as client:
             resp = await client.post(f"{agent.url}/run", json=req.model_dump())

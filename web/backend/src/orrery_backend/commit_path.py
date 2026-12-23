@@ -68,7 +68,6 @@ def add_file(
     db: DbSession,
     *,
     project: Project,
-    function: str,
     data: bytes,
     filename: str,
     file_type: str,
@@ -85,15 +84,16 @@ def add_file(
     """Catalog a file into a container (project OR function stream), Tier 0,
     then queue its embed (Tier 1). A function stream saves into its function
     folder (container_kind='function', container_id NULL); a project saves into
-    projects/<slug>/ (container_kind='project')."""
+    projects/<slug>/ (container_kind='project'). Either way the file is labeled
+    with the container's function, which decides whose searches can find it."""
     if project.kind == "function_stream":
         rel_root = functions.FUNCTIONS[project.function].folder
         ckind: str = "function"
-        cid: uuid.UUID | None = None
-        fn = project.function
+        cid: uuidlib.UUID | None = None
     else:
         rel_root = f"projects/{project.slug}"
-        ckind, cid, fn = "project", project.id, function
+        ckind, cid = "project", project.id
+    fn = project.function or functions.DEFAULT_PROJECT_FUNCTION
 
     rel_path, _name = projectstore.save_to(
         rel_root, filename, data, subdir=dest_dir,

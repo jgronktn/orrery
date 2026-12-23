@@ -63,7 +63,7 @@ def index_docs() -> int:
             skipped += 1
             print(f"  skip:  {rel}  (too long: {len(text)} chars, needs chunking)")
             continue
-        kb.add(kb.DOCS_COLLECTION, text=text, source=str(rel), status="curated")
+        kb.add(kb.DOCS_COLLECTION, text=text, source=str(rel), status="curated", functions=None)
         indexed += 1
         print(f"  index: {rel}  ({len(text)} chars)")
 
@@ -76,7 +76,7 @@ def index_docs() -> int:
 
 def kb_search(query: str, collection: str, k: int) -> int:
     """Manual search — useful for debugging what the agent would see."""
-    hits = kb.search(collection, query, k=k)
+    hits = kb.search(collection, query, k=k, functions=None)
     if not hits:
         print(f"(no hits in '{collection}')")
         return 0

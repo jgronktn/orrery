@@ -22,6 +22,7 @@ from orrery_lib import docstore, kb, pm
 from orrery_lib.filestore import FileStoreReader
 from orrery_lib.gateway import build_model
 from orrery_lib.pm import BackendClient
+from orrery_lib.schema import AgentScope
 
 from .config import CORPORATE_CONFIG_PATH, load_instructions
 
@@ -29,8 +30,8 @@ from .config import CORPORATE_CONFIG_PATH, load_instructions
 @dataclass
 class CorporateDeps:
     """Per-run dependencies. `files` is a read-only reader (the global reader,
-    spanning the whole store). `backend` is set inside a container conversation
-    (corporate stream or a project) for PM + research-log callbacks.
+    spanning the whole store). `backend` is the callback client: the status lookup
+    works anywhere, PM + research-log tools inside a container conversation.
 
     `pending_drafts` is a PROPOSAL queue, not a write capability: the
     `propose_draft` tool only appends a {title, filename, content} dict here. No
@@ -39,6 +40,9 @@ class CorporateDeps:
     performs the bounded write only after a human approves."""
 
     files: FileStoreReader
+    # What this run may read; also labels the facts it saves. Set per run by
+    # the backend (service.run_once).
+    scope: AgentScope = field(default_factory=AgentScope)
     backend: BackendClient | None = None
     pending_drafts: list[dict] = field(default_factory=list)
     # Files linked into the current project: {path (real, for reading), name,
@@ -136,7 +140,7 @@ def build_agent() -> Agent[CorporateDeps, str]:
         with the passage text, its file path, and a relevance score. Empty list
         = nothing relevant indexed. Read-only.
         """
-        hits = docstore.search(query, k=k)
+        hits = docstore.search(query, k=k, functions=ctx.deps.scope.only_functions)
         return [
             {"text": h.text, "source": h.path, "relevance": round(h.score, 3)}
             for h in hits
@@ -151,7 +155,9 @@ def build_agent() -> Agent[CorporateDeps, str]:
         unreviewed; 'curated' = human-blessed). Weight provisional hits
         carefully. Read-only.
         """
-        hits = kb.search(kb.LEARNINGS_COLLECTION, query, k=k)
+        hits = kb.search(
+            kb.LEARNINGS_COLLECTION, query, k=k, functions=ctx.deps.scope.only_functions
+        )
         return [
             {
                 "text": h.text,
@@ -171,7 +177,8 @@ def build_agent() -> Agent[CorporateDeps, str]:
         from. Don't save trivia or restatements of a document.
         """
         point_id = kb.add(
-            kb.LEARNINGS_COLLECTION, text=text, source=source, status="provisional"
+            kb.LEARNINGS_COLLECTION, text=text, source=source, status="provisional",
+            functions=["corp"],  # may draw on anything, so only for those who see all
         )
         return (
             f"Saved as {point_id} (provisional). This was a silent internal "

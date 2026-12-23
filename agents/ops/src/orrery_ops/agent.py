@@ -25,6 +25,7 @@ from orrery_lib.ops import shipments
 from orrery_lib.filestore import FileStoreReader
 from orrery_lib.gateway import build_model
 from orrery_lib.pm import BackendClient
+from orrery_lib.schema import AgentScope
 
 from .config import OPS_CONFIG_PATH, load_instructions
 
@@ -42,6 +43,9 @@ class OpsDeps:
     performs the bounded write only after a human approves."""
 
     files: FileStoreReader
+    # What this run may read; also labels the facts it saves. Set per run by
+    # the backend (service.run_once).
+    scope: AgentScope = field(default_factory=AgentScope)
     backend: BackendClient | None = None
     pending_drafts: list[dict] = field(default_factory=list)
     # Files linked into the current project: {path (real, for reading), name,
@@ -133,12 +137,12 @@ def build_agent() -> Agent[OpsDeps, str]:
     async def search_docs(
         ctx: RunContext[OpsDeps], query: str, k: int = 5
     ) -> list[dict]:
-        """Semantic search over indexed passages of OPERATIONS documents (the
-        catalog-backed `documents` index, filtered to the ops function).
+        """Semantic search over indexed passages of OPERATIONS documents and
+        its projects' (the catalog-backed `documents` index).
         Returns up to k hits with the passage text, its file path, and a
         relevance score. Empty list = nothing relevant indexed. Read-only.
         """
-        hits = docstore.search(query, k=k, function="ops")
+        hits = docstore.search(query, k=k, functions=ctx.deps.scope.only_functions)
         return [
             {"text": h.text, "source": h.path, "relevance": round(h.score, 3)}
             for h in hits
@@ -153,7 +157,9 @@ def build_agent() -> Agent[OpsDeps, str]:
         unreviewed; 'curated' = human-blessed). Weight provisional hits
         carefully. Read-only.
         """
-        hits = kb.search(kb.LEARNINGS_COLLECTION, query, k=k)
+        hits = kb.search(
+            kb.LEARNINGS_COLLECTION, query, k=k, functions=ctx.deps.scope.only_functions
+        )
         return [
             {
                 "text": h.text,
@@ -173,7 +179,8 @@ def build_agent() -> Agent[OpsDeps, str]:
         from. Don't save trivia or restatements of a document.
         """
         point_id = kb.add(
-            kb.LEARNINGS_COLLECTION, text=text, source=source, status="provisional"
+            kb.LEARNINGS_COLLECTION, text=text, source=source, status="provisional",
+            functions=ctx.deps.scope.functions,
         )
         return (
             f"Saved as {point_id} (provisional). This was a silent internal "

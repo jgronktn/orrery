@@ -150,10 +150,23 @@ docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml --profile build run --rm frontend-builder
 ```
 
+## Saved-fact labels
+
+Each fact an agent saves is labeled with the functions it came from, which decides whose
+questions can find it. The backend labels older facts when it starts. Any it can't place
+show as `(none)` and are found only by the executive assistant:
+
+```bash
+docker compose -f docker-compose.prod.yml exec backend python -m orrery_backend.labels list
+docker compose -f docker-compose.prod.yml exec backend python -m orrery_backend.labels set ID engr
+```
+
 ## Backups
 
 - Postgres: nightly `pg_dump` (cron), e.g.
   `docker compose -f docker-compose.prod.yml exec -T postgres pg_dump -U orrery orrery | gzip > ~/backups/orrery-$(date +%F).sql.gz`.
+- Search index and saved facts (Qdrant):
+  `docker compose -f docker-compose.prod.yml exec -T qdrant tar czf - -C /qdrant storage > ~/backups/qdrant-$(date +%F).tgz`.
 - File store: it's a git repo at `/var/lib/orrery/files` — add a private remote and push
   for off-box history.
 

@@ -217,13 +217,14 @@ Sensitive destinations (`corporate/equity/`, `corporate/financial/debt/`) and `s
 Each agent is a FastAPI service exposing `GET /health`, `POST /run` (`AgentRequest → AgentResponse`), and `POST /execute` (bounded write after approval). It's a **PydanticAI** loop whose model is built by `orrery_lib.gateway` against the LiteLLM gateway. Behavior lives in `config/<function>/agent.md` (loaded at startup).
 
 **Engineering agent** (`agents/engineering`, :8001). **Tools** (`.../agent.py` + `orrery_lib/pm.py`):
-- Read-only: `search_files`, `list_directory`, `read_file` (Markdown/Word/ODT, PDF text via `pdfplumber`, plus parsed `.eml`; scanned/image-only PDFs degrade to a filename pointer), `search_docs` (Qdrant `documents`), `search_kb` (Qdrant `learnings`), `add_kb` (proposal-queue only), `web_search` (Exa). Its `FileStoreReader` is scoped to the engineering corpus, plus the current project's folder when a project `callback`/context is present (`build_reader`).
+- Read-only: `search_files`, `list_directory`, `read_file` (Markdown/Word/ODT, PDF text via `pdfplumber`, plus parsed `.eml`; scanned/image-only PDFs degrade to a filename pointer), `search_docs` (Qdrant `documents`), `search_kb` (Qdrant `learnings`), `add_kb` (proposal-queue only), `web_search` (Exa). The file reader, `search_docs` and `search_kb` stay inside the `AgentScope` the backend sends with each run (`agent_scope.py`): the engineering corpus and the projects under Engineering.
 - Proposal-only writes: `request_spec_save` (stages a URL; no I/O) and draft creation. The agent never writes the file store directly during reasoning.
-- Project-scoped (only when a `callback` is present): `list/create/update task`, `link_task_to_doc`, `read/append research-log` — all HTTP calls back into `/internal/agent/*`.
+- Status: `get_status_and_history` — open items plus who did what when, across everything in view (`history.py`).
+- Function- or project-scoped (via the `callback`): `list/create/update task`, `link_task_to_doc`, `read/append research-log` — all HTTP calls back into `/internal/agent/*`.
 
-**Executive-assistant agent** (`agents/corporate`, :8002). Same shape; behavior in `config/corporate/agent.md`. Its reader is the **global reader** (`build_global_reader` — every top-level folder + all projects), giving it cross-function reach. Its one write is `propose_draft` → a `save_draft` proposal (medium-risk) that, on approval, `execute_action` writes into `corporate/drafts/`. (Cross-agent querying and role-gating are deferred.)
+**Executive-assistant agent** (`agents/corporate`, :8002). Same shape; behavior in `config/corporate/agent.md`. Its reader is the **global reader** (`build_global_reader` — every top-level folder + all projects), giving it cross-function reach. Its one write is `propose_draft` → a `save_draft` proposal (medium-risk) that, on approval, `execute_action` writes into `corporate/drafts/`. Admins and partners only. (Cross-agent querying is deferred.)
 
-**Round trip:** Frontend `POST /api/agents/engineering/messages` → backend builds `AgentRequest` (history + `project_context` + a signed `AgentCallback` when project-scoped) → `POST http://engineering:8001/run` → agent runs, optionally calling back into `/internal/agent/*` with the token → returns `AgentResponse{text, artifacts, proposals}` → backend classifies/routes proposals and persists the conversation. `orrery_lib` also holds the shared `schema` (AgentRequest/Response, Proposal, Artifact), `kb`, `docstore` (the `documents` collection, 1:1 with files), and `filestore` (git-committed reads/writes). Embeddings: `BAAI/bge-small-en-v1.5` (384-dim), pinned in payloads.
+**Round trip:** Frontend `POST /api/agents/engineering/messages` → backend builds `AgentRequest` (history + `project_context` + `AgentScope` + a signed `AgentCallback`) → `POST http://engineering:8001/run` → agent runs, optionally calling back into `/internal/agent/*` with the token → returns `AgentResponse{text, artifacts, proposals}` → backend classifies/routes proposals and persists the conversation. `orrery_lib` also holds the shared `schema` (AgentRequest/Response, Proposal, Artifact), `kb`, `docstore` (the `documents` collection, 1:1 with files), and `filestore` (git-committed reads/writes). Embeddings: `BAAI/bge-small-en-v1.5` (384-dim), pinned in payloads.
 
 ---
 
@@ -284,7 +285,7 @@ Routes: `/` = Company Home (orrery map with a center→edge gradient background 
 
 **Stubs / not wired**
 - **Cross-agent querying**: the EA cannot yet ask other agents (the "ask another agent" tool + a recursion-guarded internal endpoint are deferred — a clean seam).
-- **EA role-gating**: the EA is available to everyone; the founder/CEO/CFO restriction (`User.role` + `accessible_functions`) is left as a seam. `User.role` exists but is unused.
+- **Roles in the UI**: roles (admin / partner / member) are enforced by the backend (`permissions.py`), but the UI still shows controls some people can't use.
 - **Knowledge synthesis** (Tier 2): `Catalog.synthesized`, `Task.synthesized`, `Project.last_synthesized_at` are written (set to `pending` on edits) but **no pass ever reads them** — no synthesizer exists. `pending_synth_count` drives the Home "N pending" badges off data nothing consumes.
 - **Email**: only a console sender exists; password-reset links are logged, not sent (Postmark deferred).
 - **Google Drive**: `orrery_lib/drive.py` and `ORRERY_ENG_DRIVE_*` env vars exist but are unused (Phase-1 uses the local git store).

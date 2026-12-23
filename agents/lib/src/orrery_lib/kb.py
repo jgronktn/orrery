@@ -17,6 +17,9 @@ Each stored point carries:
   text          — the actual passage
   source        — where it came from (filename, ticket id, etc.)
   status        — "curated" or "provisional"
+  functions     — the functions whose material the fact may draw on. Only
+                  someone who can see ALL of them gets it back from search().
+                  Missing = unplaced: found only by an unlimited search.
   embed_model   — pinned per point so a future model swap is reindex-aware
 
 Embedding model: BAAI/bge-small-en-v1.5 (384 dim, ~30 MB). Override
@@ -46,6 +49,9 @@ EMBED_DIM = 384
 
 DOCS_COLLECTION = "docs"
 LEARNINGS_COLLECTION = "learnings"
+
+# Matches points with no `functions` label.
+UNLABELED = models.IsEmptyCondition(is_empty=models.PayloadField(key="functions"))
 
 
 @dataclass
@@ -110,19 +116,38 @@ def search(
     collection: str,
     query: str,
     k: int = 5,
+    *,
+    functions: list[str] | None,
 ) -> list[KBHit]:
     """Semantic-similarity search. Returns at most k hits, ranked.
+
+    `functions` limits it to points labeled entirely within those functions
+    (unlabeled points are left out). None = no limit.
 
     If the collection doesn't exist yet (first-run case), returns [].
     The agent's search tools tolerate empty results gracefully.
     """
+    if functions is not None and not functions:
+        return []
     client = get_client()
     if not client.collection_exists(collection):
         return []
+    flt = None
+    if functions is not None:
+        flt = models.Filter(
+            must_not=[
+                UNLABELED,
+                # True if ANY of the point's labels is outside `functions`.
+                models.FieldCondition(
+                    key="functions", match=models.MatchExcept(**{"except": functions})
+                ),
+            ]
+        )
     embedding = _embed(query)
     result = client.query_points(
         collection_name=collection,
         query=embedding,
+        query_filter=flt,
         limit=k,
         with_payload=True,
     ).points
@@ -143,8 +168,13 @@ def add(
     text: str,
     source: str,
     status: str = "provisional",
+    *,
+    functions: list[str] | None,
 ) -> str:
     """Insert one point. Returns the assigned id.
+
+    `functions` labels it with every function its content may draw on (see
+    search). None leaves it unlabeled.
 
     `status` is "provisional" for agent-added learnings (the default)
     or "curated" for human-blessed facts and docs.
@@ -169,6 +199,7 @@ def add(
                     # Pin the model so a future swap can identify
                     # stale points and reindex them.
                     "embed_model": EMBED_MODEL,
+                    **({"functions": functions} if functions else {}),
                 },
             ),
         ],

@@ -19,6 +19,7 @@ from .functions import provision_folders, provision_streams
 from .functions_api import home_router
 from .functions_api import router as functions_router
 from .internal import router as internal_router
+from .labels import sync_labels
 from .ops import internal_router as ops_internal_router
 from .ops import router as ops_router
 from .projects import router as projects_router
@@ -38,11 +39,16 @@ configure_observability("orrery-backend", app=app, engine=engine)
 
 @app.on_event("startup")
 def _provision() -> None:
-    """Auto-provision one perpetual stream per active function."""
+    """Auto-provision one perpetual stream per active function, and bring the
+    search index's function labels up to date."""
     db = SessionLocal()
     try:
         provision_streams(db)
         provision_folders()
+        try:
+            sync_labels(db)
+        except Exception:  # search store down: serve anyway, retry next start
+            logging.getLogger("orrery.labels").exception("could not sync search labels")
     finally:
         db.close()
 
