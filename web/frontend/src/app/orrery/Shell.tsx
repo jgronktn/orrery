@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { useAuth } from "../../auth/AuthContext";
+import { AccountMenu } from "./AccountMenu";
 import { accentOf } from "./theme";
-import { initials } from "./time";
 
 // The warm-paper shell every surface shares: a 1440px card centered on the
 // page background, with a 56px topbar (breadcrumb · live status · avatar).
@@ -49,7 +48,6 @@ function Topbar({
   status?: string;
   toolbar?: ReactNode;
 }) {
-  const { user } = useAuth();
   return (
     <div className="flex h-14 items-center justify-between border-b border-line bg-[#FAFAFA] px-[18px]">
       {/* left — breadcrumb */}
@@ -73,17 +71,12 @@ function Topbar({
       {/* right of center — page toolbar (e.g. the timeline composer) */}
       {toolbar && <div className="hidden md:flex">{toolbar}</div>}
 
-      {/* right — avatar */}
+      {/* right — account menu */}
       <div className="flex items-center gap-3">
         <span className="hidden font-bold tracking-tight text-ink sm:inline">
           {company}
         </span>
-        <span
-          className="grid h-8 w-8 place-items-center rounded-full bg-ink text-[11px] font-semibold text-[#f6f4ef]"
-          title={user?.display_name}
-        >
-          {user ? initials(user.display_name) : "··"}
-        </span>
+        <AccountMenu />
       </div>
     </div>
   );
