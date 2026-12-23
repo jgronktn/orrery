@@ -362,6 +362,7 @@ class ProposalOut(BaseModel):
     payload: dict
     result: dict | None = None
     project_id: uuid.UUID | None = None
+    requested_by: str  # display name of the person the agent was working for
     created_at: datetime
 
 
@@ -371,7 +372,7 @@ class HomeOut(BaseModel):
     company: CompanyOut
     functions: list[FunctionOut]
     timeline: list[TimelineNode]  # union, most-recent-first
-    approvals: list[ProposalOut]  # all pending for the user
+    approvals: list[ProposalOut]  # pending: everyone's for an admin, else your own
 
 
 # ── Credential-account vault (per-user "Account Logins") ─────────────

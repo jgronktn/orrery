@@ -7,6 +7,8 @@ documents — packing slips, carrier receipts — are saved together as cataloge
 files, so they're versioned, text-extracted, and searchable by the agent.
 
 Access: the Operations function's access check (same as /api/functions/ops).
+Anyone with access can log a shipment and attach documents to any shipment; only an
+admin or the person who logged it can edit or delete it.
 """
 from __future__ import annotations
 
@@ -32,7 +34,7 @@ from ..db import get_db
 from ..functions_api import _resolve_stream
 from ..internal import AgentContext, agent_context
 from ..models import Project, Shipment, ShipmentDocument, User
-from ..permissions import can_see_project
+from ..permissions import can_see_project, require_admin, require_can_modify
 from ..schemas import ShipmentDocOut, ShipmentIn, ShipmentOut
 
 FUNCTION = "ops"
@@ -190,6 +192,7 @@ def update_shipment(
 ) -> ShipmentOut:
     _resolve_stream(FUNCTION, user, db)
     row = _get(shipment_id, db)
+    require_can_modify(user, row.created_by)
     if body.project_id != row.project_id:
         _check_project(body.project_id, user, db)
     # The folder stays put — edits never move a shipment's documents.
@@ -209,7 +212,9 @@ def delete_shipment(
     """Delete the record and its document links. The files stay in the store
     (in the shipment's folder, with git history)."""
     _resolve_stream(FUNCTION, user, db)
-    db.delete(_get(shipment_id, db))
+    row = _get(shipment_id, db)
+    require_can_modify(user, row.created_by)
+    db.delete(row)
     db.commit()
 
 
@@ -248,7 +253,7 @@ async def upload_shipment_documents(
 def unlink_shipment_document(
     shipment_id: uuid.UUID,
     path: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> ShipmentOut:
     """Unlink a document from the shipment. The file itself stays in the store."""

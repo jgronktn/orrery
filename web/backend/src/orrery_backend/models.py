@@ -259,7 +259,7 @@ class ProposalRecord(Base):
     """A proposed action awaiting (or past) governance routing.
 
     Risk-routed: low auto-executes (status starts `executed`); medium/high
-    queue (`pending`) until a human approves/rejects. `risk` here is the
+    queue (`pending`) until an admin approves/rejects. `risk` here is the
     FINAL classification after any backend override of the agent's tag.
     """
 
@@ -298,6 +298,13 @@ class ProposalRecord(Base):
     decided_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
+
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
+
+    @property
+    def requested_by(self) -> str:
+        """Whose request this came from, for the admin deciding on it."""
+        return self.user.display_name
 
 
 # ── Cross-functional projects: agents engaged + per-member-per-agent perms ──

@@ -301,7 +301,8 @@ export interface paths {
         /**
          * Set Timeline Note
          * @description Attach/clear a note (URL/text) on a timeline item — action item
-         *     (task:<id>), dropped doc (doc:<id>), or file (file:<path>).
+         *     (task:<id>), dropped doc (doc:<id>), or file (file:<path>). Your own action
+         *     items; notes on documents are admin only.
          */
         post: operations["set_timeline_note_api_projects__project_id__timeline_note_post"];
         delete?: never;
@@ -324,6 +325,7 @@ export interface paths {
          * @description Move a timeline item to a different day — an action item (task:<id> →
          *     due_date) or a dropped doc/email (doc:<id> → occurred_at, at noon UTC).
          *     Native git-scanned files (file:) are dated by git and not editable here.
+         *     Your own action items; document dates are admin only.
          */
         post: operations["set_timeline_date_api_projects__project_id__timeline_date_post"];
         delete?: never;
@@ -1830,6 +1832,8 @@ export interface components {
             } | null;
             /** Project Id */
             project_id?: string | null;
+            /** Requested By */
+            requested_by: string;
             /**
              * Created At
              * Format: date-time

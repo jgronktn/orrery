@@ -596,9 +596,17 @@ console stub. `accounts.py` holds the rules, shared by `/api/admin/users` and
 `python -m orrery_backend.accounts`, which creates the first admin. The migration
 promotes nobody: sign-up had been open, so existing accounts weren't vetted.
 
-Shipping in four steps. This is step 1 (visibility). Still open until the later steps:
-non-admins can change and delete what they can see (step 2), agents can quote functions
-the person can't see (step 3), and the UI still shows controls they can't use (step 4).
+Partners and members only add: timeline items, uploads, shipments. They can change or
+delete the timeline items and shipments they added, but not documents, even their own
+uploads. Everything else that changes or removes something is admin only. Agents get no
+way around this: a proposal made for a non-admin always queues for an admin (never
+auto-executes), and an agent's callbacks are checked against the person it's working for.
+A new route that changes or removes something must depend on `require_admin` or call
+`require_can_modify`.
+
+Shipping in four steps. Steps 1 (visibility) and 2 (adds only) are done. Still open:
+agents can quote functions the person can't see (step 3), and the UI still shows controls
+they can't use (step 4).
 
 Would reconsider when: someone needs one project without its whole function.
 

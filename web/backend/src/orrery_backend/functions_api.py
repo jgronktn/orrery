@@ -23,11 +23,12 @@ from sqlalchemy.orm import Session as DbSession
 from orrery_lib import filestore
 
 from . import commit_path, functions, projects, projectstore
+from .approvals import proposals_for
 from .auth import current_user
 from .config import settings
 from .db import get_db
-from .models import Catalog, Project, ProposalRecord, Task, User
-from .permissions import can_see_function
+from .models import Catalog, Project, Task, User
+from .permissions import can_see_function, require_admin
 from .schemas import (
     FileOpResult,
     FolderCreateIn,
@@ -231,6 +232,8 @@ def _validate_dir(key: str, dir: str | None) -> str | None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid target folder")
     if norm != folder and not norm.startswith(folder + "/"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "target outside function folder")
+    if not (filestore.FILES_ROOT / norm).is_dir():  # an upload never creates folders
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "target folder not found")
     return norm
 
 
@@ -238,7 +241,7 @@ def _validate_dir(key: str, dir: str | None) -> str | None:
 def delete_function_document(
     key: str,
     document_id: uuid.UUID,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> None:
     stream = _resolve_stream(key, user, db)
@@ -285,7 +288,7 @@ def list_function_folders(
 def create_function_folder(
     key: str,
     body: FolderCreateIn,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> list[str]:
     """Create a folder under the function (nested via `parent`). Empty folders
@@ -314,7 +317,7 @@ def create_function_folder(
 def delete_function_folder(
     key: str,
     path: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> dict:
     """Recursively delete a folder + its files (risk-routed; sensitive paths
@@ -350,16 +353,9 @@ def home(
     timeline.sort(key=lambda n: n["time"], reverse=True)
     timeline = timeline[:50]
 
-    approvals = list(
-        db.scalars(
-            select(ProposalRecord)
-            .where(ProposalRecord.user_id == user.id, ProposalRecord.status == "pending")
-            .order_by(ProposalRecord.created_at.desc())
-        )
-    )
     return {
         "company": {"name": settings.company_name, "tagline": settings.company_tagline},
         "functions": funcs,
         "timeline": timeline,
-        "approvals": approvals,
+        "approvals": proposals_for(user, db, status="pending"),
     }

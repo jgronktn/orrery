@@ -47,6 +47,9 @@ from .models import (
 from .permissions import (
     can_see_function,
     can_see_project,
+    is_admin,
+    require_admin,
+    require_can_modify,
     sees_everything,
     visible_functions,
 )
@@ -134,7 +137,7 @@ def _to_out(project: Project, role: str) -> ProjectOut:
 
 @router.post("", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
 def create_project(
-    body: ProjectIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)
+    body: ProjectIn, user: User = Depends(require_admin), db: DbSession = Depends(get_db)
 ) -> ProjectOut:
     slug = unique_slug(db, body.name)
     # A project belongs to the function it was created under, so it only shows
@@ -225,7 +228,7 @@ def get_project(
 def update_project(
     project_id: uuid.UUID,
     body: ProjectUpdate,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> ProjectOut:
     """Edit a project's display details (name, description). The slug and its
@@ -429,7 +432,8 @@ def set_timeline_note(
     db: DbSession = Depends(get_db),
 ) -> None:
     """Attach/clear a note (URL/text) on a timeline item — action item
-    (task:<id>), dropped doc (doc:<id>), or file (file:<path>)."""
+    (task:<id>), dropped doc (doc:<id>), or file (file:<path>). Your own action
+    items; notes on documents are admin only."""
     container = get_container(project_id, user, db)
     nid = body.node_id
     note = (body.note or "").strip() or None
@@ -438,18 +442,21 @@ def set_timeline_note(
         task = db.get(Task, uuid.UUID(nid[5:]))
         if task is None or task.project_id != project_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
+        require_can_modify(user, task.created_by)
         task.note = note
         task.synthesized = "pending"  # edited → re-digest next synthesis pass
     elif nid.startswith("doc:"):
         cat = db.get(Catalog, uuid.UUID(nid[4:]))
         if cat is None or not _catalog_in_container(cat, container):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
+        require_admin(user)
         cat.note = note
         cat.synthesized = "pending"
     elif nid.startswith("file:"):
         cat = db.scalar(select(Catalog).where(Catalog.path == nid[5:]))
         if cat is None or not _catalog_in_container(cat, container):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
+        require_admin(user)
         cat.note = note
         cat.synthesized = "pending"
     else:
@@ -467,7 +474,8 @@ def set_timeline_date(
 ) -> None:
     """Move a timeline item to a different day — an action item (task:<id> →
     due_date) or a dropped doc/email (doc:<id> → occurred_at, at noon UTC).
-    Native git-scanned files (file:) are dated by git and not editable here."""
+    Native git-scanned files (file:) are dated by git and not editable here.
+    Your own action items; document dates are admin only."""
     container = get_container(project_id, user, db)
     nid = body.node_id
     try:
@@ -480,12 +488,14 @@ def set_timeline_date(
         task = db.get(Task, uuid.UUID(nid[5:]))
         if task is None or task.project_id != project_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
+        require_can_modify(user, task.created_by)
         task.due_date = when.date()
         task.synthesized = "pending"
     elif nid.startswith("doc:"):
         cat = db.get(Catalog, uuid.UUID(nid[4:]))
         if cat is None or not _catalog_in_container(cat, container):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
+        require_admin(user)
         cat.occurred_at = when
         cat.synthesized = "pending"
     else:
@@ -557,6 +567,8 @@ async def upload_document(
         norm = dir.strip().strip("/").replace("\\", "/")
         if ".." in norm.split("/") or not (norm == root or norm.startswith(root + "/")):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "target outside project")
+        if not (filestore.FILES_ROOT / norm).is_dir():  # an upload never creates folders
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "target folder not found")
         dest_dir = norm
     data = await _read_upload(file)
     # If the target folder is a "link folder" portal, the file is written into
@@ -638,7 +650,7 @@ def project_folders(
 def create_project_folder(
     project_id: uuid.UUID,
     body: FolderCreateIn,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> list[str]:
     project = require_visible_project(project_id, user, db)
@@ -665,7 +677,7 @@ def create_project_folder(
 def delete_project_folder(
     project_id: uuid.UUID,
     path: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> dict:
     project = require_visible_project(project_id, user, db)
@@ -688,7 +700,7 @@ def delete_project_folder(
 def delete_document(
     project_id: uuid.UUID,
     document_id: uuid.UUID,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> None:
     """Remove a cataloged file: git-remove the bytes, drop its embeddings and
@@ -824,6 +836,7 @@ def delete_task(
     task = db.get(Task, task_id)
     if task is None or task.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+    require_can_modify(user, task.created_by)
     unindex_task_kb(task)  # drop its learnings point
     db.delete(task)
     db.commit()
@@ -844,6 +857,7 @@ def update_task(
     task = db.get(Task, task_id)
     if task is None or task.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+    require_can_modify(user, task.created_by)
     task.status = body.status
     task.synthesized = "pending"  # flag for the next synthesis pass
     db.commit()
@@ -927,7 +941,7 @@ def link_task_document(
     project_id: uuid.UUID,
     task_id: uuid.UUID,
     body: TaskDocLinkIn,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> dict:
     """Attach an existing cataloged file (in this container) to the action item."""
@@ -957,7 +971,7 @@ def unlink_task_document(
     project_id: uuid.UUID,
     task_id: uuid.UUID,
     doc_id: uuid.UUID,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> None:
     """Detach a file from the action item (unlink only; the file stays)."""
@@ -1052,7 +1066,8 @@ def _link_out(link: ProjectDocumentLink, db: DbSession) -> dict:
 def _upsert_link(
     db: DbSession, project_id: uuid.UUID, doc_path: str, target_dir: str, user: User
 ) -> ProjectDocumentLink:
-    """Idempotent on (project, doc_path); re-linking updates the target folder."""
+    """Idempotent on (project, doc_path). Re-linking moves the shortcut to the
+    new target folder, which only an admin may do; for others it stays put."""
     link = db.scalar(
         select(ProjectDocumentLink).where(
             ProjectDocumentLink.project_id == project_id,
@@ -1065,7 +1080,7 @@ def _upsert_link(
             target_dir=target_dir, created_by=user.id,
         )
         db.add(link)
-    else:
+    elif is_admin(user):
         link.target_dir = target_dir
     db.commit()
     db.refresh(link)
@@ -1132,7 +1147,7 @@ def list_project_links(
 def create_project_link(
     project_id: uuid.UUID,
     body: ProjectDocLinkIn,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> dict:
     """Link an existing function-corpus file into a project folder (no copy)."""
@@ -1154,7 +1169,7 @@ def create_project_link(
 def delete_project_link(
     project_id: uuid.UUID,
     link_id: uuid.UUID,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> None:
     """Remove a shortcut (unlink only; the source file is untouched)."""
@@ -1192,7 +1207,7 @@ def list_link_folders(
 def create_link_folder(
     project_id: uuid.UUID,
     body: LinkFolderIn,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> dict:
     """Designate a project folder as a portal: drops route to a function corpus,
@@ -1234,7 +1249,7 @@ def create_link_folder(
 def delete_link_folder(
     project_id: uuid.UUID,
     folder_id: uuid.UUID,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> None:
     """Stop a folder being a portal (existing shortcuts in it stay)."""

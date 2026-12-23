@@ -1,8 +1,8 @@
 """File read access — raw bytes (download / inline preview) + extracted text.
 
-Read-only and permission-checked: a file is reachable only if it's cataloged
-AND the user can see its container (the project's or stream's function). Paths
-are resolved strictly under FILES_ROOT. No agent, no mutation.
+Permission-checked: a file is reachable only if it's cataloged AND the user can
+see its container (the project's or stream's function). Paths are resolved
+strictly under FILES_ROOT. Rename, move and delete are admin only.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from . import commit_path, functions, projectstore
 from .auth import current_user
 from .db import get_db
 from .models import Catalog, Project, User
-from .permissions import can_see_function
+from .permissions import can_see_function, require_admin
 from .projects import require_visible_project
 from .schemas import FileMoveIn, FileOpResult, FileRenameIn
 
@@ -111,7 +111,7 @@ def file_text(
 @router.post("/rename", response_model=FileOpResult)
 def file_rename(
     body: FileRenameIn,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> dict:
     cat = _accessible_file(body.path, user, db)
@@ -128,7 +128,7 @@ def file_rename(
 @router.post("/move", response_model=FileOpResult)
 def file_move(
     body: FileMoveIn,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> dict:
     cat = _accessible_file(body.path, user, db)
@@ -157,7 +157,7 @@ def file_move(
 @router.delete("", response_model=FileOpResult)
 def file_delete(
     path: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> dict:
     cat = _accessible_file(path, user, db)

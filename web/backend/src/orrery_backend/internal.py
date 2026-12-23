@@ -6,6 +6,9 @@ agent run) carried in the `X-Agent-Callback` header, encoding
 `{user_id, agent_id, project_id}`. The backend validates it and enforces
 `project_agents` — an agent not engaged on the project is refused. This keeps
 the backend the single enforcement point; the agent never touches Postgres.
+
+An agent can do no more here than the person it's working for could do in the UI:
+their account is looked up on every call, so a role change applies at once.
 """
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ from . import functions, projectstore
 from .activities import index_task_kb
 from .db import get_db
 from .models import Project, ProjectAgent, Task, TaskDocument, User
+from .permissions import can_see_project, require_admin, require_can_modify
 from .schemas import (
     AgentTaskIn,
     AgentTaskUpdate,
@@ -58,7 +62,12 @@ def agent_context(
 
     user = db.get(User, user_id)
     project = db.get(Project, project_id)
-    if user is None or project is None:
+    if (
+        user is None
+        or user.status != "active"
+        or project is None
+        or not can_see_project(user, project)
+    ):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unknown user or project")
 
     # A function stream has one implicit agent (the function's). A project
@@ -135,6 +144,7 @@ def update_task(
     db: DbSession = Depends(get_db),
 ) -> Task:
     task = _get_project_task(db, ctx, task_id)
+    require_can_modify(ctx.user, task.created_by)
     changed = False
     text_changed = False
     for field in ("title", "description", "status", "owner_id", "due_date", "kind", "facet"):
@@ -160,6 +170,7 @@ def link_task_to_doc(
     ctx: AgentContext = Depends(agent_context),
     db: DbSession = Depends(get_db),
 ) -> Task:
+    require_admin(ctx.user)
     task = _get_project_task(db, ctx, task_id)
     db.add(TaskDocument(task_id=task.id, doc_path=body.doc_path))
     db.commit()

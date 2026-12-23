@@ -1,14 +1,23 @@
 """Who can see and do what — the single place account roles are interpreted.
 
 - admin   — everything, plus managing accounts.
-- partner — sees everything (Corporate included); limited actions.
+- partner — sees everything (Corporate included); adds only.
 - member  — sees only the functions an admin granted (`user_functions`), and the
             projects under them. Corporate can never be granted to a member.
+            Adds only.
+
+"Adds only": can add timeline items, upload files, and log shipments, and can
+change or delete the timeline items and shipments they added themselves. Existing
+files, folders, projects and links are the admin's to change, and an agent's
+proposal always waits for an admin. A route that changes or removes something must
+depend on `require_admin` or call `require_can_modify`.
 
 Visibility fails closed: an unknown role, or a function added later, shows a
 member nothing until an admin grants it.
 """
 from __future__ import annotations
+
+import uuid
 
 from fastapi import Depends, HTTPException, status
 
@@ -49,5 +58,13 @@ def can_see_project(user: User, project: Project) -> bool:
 def require_admin(user: User = Depends(current_user)) -> User:
     """Dependency: the signed-in user, who must be an admin."""
     if not is_admin(user):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "admin only")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only an admin can do that")
     return user
+
+
+def require_can_modify(user: User, created_by: uuid.UUID | None) -> None:
+    """Change or delete an item: an admin any item, everyone else their own."""
+    if not is_admin(user) and created_by != user.id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "you can only change items you added yourself"
+        )

@@ -37,6 +37,7 @@ from .models import (
     Task,
     User,
 )
+from .permissions import is_admin
 from .projects import _container_rel_root, get_container
 from .schemas import AgentSummary, MessageOut, SendMessageIn
 from .security import sign_agent_callback
@@ -253,11 +254,11 @@ async def send_message(
         )
     answer = AgentResponse.model_validate(resp.json())
 
-    # Route each proposal: low auto-executes; medium/high queue for approval
-    # (with a Slack heads-up). The honest, possibly-overridden risk is
-    # reflected back into the stored message so the UI and queue agree.
+    # Route each proposal: low auto-executes (admins only); the rest queue for an
+    # admin's approval (with a Slack heads-up). The honest, possibly-overridden
+    # risk is reflected back into the stored message so the UI and queue agree.
     for p in answer.proposals:
-        final = classify(p.kind, p.risk.value)
+        final = classify(p.kind, p.risk.value, for_admin=is_admin(user))
         p.risk = Risk(final)
         record = ProposalRecord(
             user_id=user.id,

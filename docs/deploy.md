@@ -123,6 +123,10 @@ It prints a one-use set-password link (valid 7 days). Links start with the first
 
 Function keys: `engr`, `it`, `hr`, `acct`, `ops`. Corporate can't be granted to a member.
 
+Partners and members can add things (timeline items, uploads, shipments) and edit or delete
+the timeline items and shipments they added. Only an admin can rename, move or delete files
+and folders, change projects, or approve proposals.
+
 **Upgrading a server from before roles existed:** the migration makes every existing
 account a member with no functions. Nobody sees anything until you run `set-role` for
 your own account, so do it right after the deploy, then `list` and `disable` anyone you

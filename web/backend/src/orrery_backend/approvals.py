@@ -1,4 +1,7 @@
-"""The approval queue: list pending proposals, approve (execute), reject."""
+"""The approval queue: list pending proposals, approve (execute), reject.
+
+An admin sees and decides everyone's. Others see their own, read-only.
+"""
 from __future__ import annotations
 
 import uuid
@@ -14,9 +17,22 @@ from .auth import current_user
 from .db import get_db
 from .governance import execute_proposal
 from .models import ProposalRecord, User
+from .permissions import is_admin, require_admin
 from .schemas import ProposalOut
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
+
+
+def proposals_for(
+    user: User, db: DbSession, *, status: str | None = None
+) -> list[ProposalRecord]:
+    """The proposals this user may see, newest first; optionally one status."""
+    stmt = select(ProposalRecord)
+    if not is_admin(user):
+        stmt = stmt.where(ProposalRecord.user_id == user.id)
+    if status is not None:
+        stmt = stmt.where(ProposalRecord.status == status)
+    return list(db.scalars(stmt.order_by(ProposalRecord.created_at.desc())))
 
 
 @router.get("", response_model=list[ProposalOut])
@@ -25,17 +41,12 @@ def list_approvals(
     user: User = Depends(current_user),
     db: DbSession = Depends(get_db),
 ) -> list[ProposalRecord]:
-    stmt = select(ProposalRecord).where(ProposalRecord.user_id == user.id)
-    if status_filter != "all":
-        stmt = stmt.where(ProposalRecord.status == status_filter)
-    return list(db.scalars(stmt.order_by(ProposalRecord.created_at.desc())))
+    return proposals_for(user, db, status=None if status_filter == "all" else status_filter)
 
 
-def _get_pending(
-    db: DbSession, user: User, proposal_id: uuid.UUID
-) -> ProposalRecord:
+def _get_pending(db: DbSession, proposal_id: uuid.UUID) -> ProposalRecord:
     rec = db.get(ProposalRecord, proposal_id)
-    if rec is None or rec.user_id != user.id:
+    if rec is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "proposal not found")
     if rec.status != "pending":
         raise HTTPException(
@@ -47,10 +58,10 @@ def _get_pending(
 @router.post("/{proposal_id}/approve", response_model=ProposalOut)
 async def approve(
     proposal_id: uuid.UUID,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> ProposalRecord:
-    rec = _get_pending(db, user, proposal_id)
+    rec = _get_pending(db, proposal_id)
     rec.decided_by = user.id
     if rec.kind in commit_path.FILE_OPS:
         # Human file mutations are performed by the backend, not the agent.
@@ -75,10 +86,10 @@ async def approve(
 @router.post("/{proposal_id}/reject", response_model=ProposalOut)
 def reject(
     proposal_id: uuid.UUID,
-    user: User = Depends(current_user),
+    user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> ProposalRecord:
-    rec = _get_pending(db, user, proposal_id)
+    rec = _get_pending(db, proposal_id)
     rec.status = "rejected"
     rec.decided_by = user.id
     rec.decided_at = datetime.now(timezone.utc)
