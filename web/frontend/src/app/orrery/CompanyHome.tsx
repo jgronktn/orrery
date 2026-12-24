@@ -457,17 +457,45 @@ export default function CompanyHome() {
     />
   ) : null;
 
+  // What's open over the map, named in the breadcrumb so the trail leads back.
+  const overlay = preview
+    ? "File"
+    : vaultOpen
+      ? "Account logins"
+      : transferOpen
+        ? "Transfer"
+        : null;
+  const closeOverlay = () => {
+    setPreview(null);
+    setVaultOpen(false);
+    setTransferOpen(false);
+  };
+
   return (
     <Shell
       company={company}
-      crumbs={
-        selFn
+      crumbs={[
+        selFn || overlay
+          ? {
+              label: "Company map",
+              back: true,
+              onClick: () => {
+                closeOverlay();
+                setSelected("company");
+              },
+            }
+          : { label: "Company map" },
+        ...(selFn
           ? [
-              { label: "Company map", onClick: () => setSelected("company") },
-              { label: selFn.name, dot: accentOf(selFn.key) },
+              {
+                label: selFn.name,
+                dot: accentOf(selFn.key),
+                onClick: overlay ? closeOverlay : undefined,
+              },
             ]
-          : [{ label: "Company map" }]
-      }
+          : []),
+        ...(overlay ? [{ label: overlay }] : []),
+      ]}
       status={selFn?.name}
     >
       {error && (
