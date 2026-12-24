@@ -47,6 +47,7 @@ const ATTACHED = [
 
 export default function CompanyHome() {
   const [home, setHome] = useState<Home | null>(null);
+  const [functions, setFunctions] = useState<FunctionInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Selection>("company");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -120,17 +121,25 @@ export default function CompanyHome() {
 
   const load = useCallback(async () => {
     try {
-      setHome(await api.home());
+      const h = await api.home();
+      setHome(h);
+      setFunctions(h.functions);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     }
   }, []);
 
   useEffect(() => {
+    // Home also gathers every function's timeline, which takes longer. Get the
+    // functions on their own first, so the map doesn't wait for it.
+    api
+      .listFunctions()
+      .then(setFunctions)
+      .catch(() => undefined); // home brings them too, and reports any error
     void load();
   }, [load]);
 
-  const fns = home?.functions ?? [];
+  const fns = functions ?? [];
   const company = "PPI";
 
   // approval → function label maps (proposals carry agent_id/project_id)
@@ -417,7 +426,7 @@ export default function CompanyHome() {
         <div className="border-t border-line bg-paper px-4 py-4 text-[12px] text-hint">
           {selFn
             ? `No agent assigned to ${selFn.name} yet.`
-            : home && fns.length === 0
+            : functions?.length === 0
               ? "You don't have access to any functions yet. Ask an admin to add you."
               : "Pick a function on the map to ask its agent."}
         </div>

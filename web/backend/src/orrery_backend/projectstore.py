@@ -142,6 +142,50 @@ def project_files(slug: str) -> list[dict]:
     return folder_files(f"projects/{slug}")
 
 
+# Per folder: the commit it was last read at, and when git added each path. A full
+# read walks the store's whole history, which grows with every upload.
+_added_at: dict[str, tuple[str, dict[str, tuple[str, int]]]] = {}
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(filestore.FILES_ROOT), *args], capture_output=True, text=True
+    )
+
+
+def _add_dates(rel_root: str) -> dict[str, tuple[str, int]]:
+    """{store path → (short hash, unix time) of the commit that first added it}.
+    Remembered between calls; a new commit costs a read of just what's new."""
+    head = _git("rev-parse", "--verify", "-q", "HEAD").stdout.strip()
+    if not head:
+        return {}
+    seen, known = _added_at.get(rel_root, ("", {}))
+    if seen == head:
+        return known
+    # Anything but new commits on top (e.g. a restored backup) means a full read.
+    if not seen or _git("merge-base", "--is-ancestor", seen, head).returncode != 0:
+        seen, known = "", {}
+
+    proc = _git(
+        "log", "--diff-filter=A", "--name-only", "--format=__C__|%h|%at",
+        f"{seen}..{head}" if seen else head, "--", f"{rel_root}/",
+    )
+    if proc.returncode != 0:
+        return known
+    # git log is newest-first, so overwriting leaves the EARLIEST add for each path.
+    added: dict[str, tuple[str, int]] = {}
+    cur: tuple[str, int] | None = None
+    for line in proc.stdout.splitlines():
+        if line.startswith("__C__|"):
+            _, h, ts = line.split("|")
+            cur = (h, int(ts))
+        elif line.strip() and cur is not None:
+            added[line.strip()] = cur
+    added.update(known)
+    _added_at[rel_root] = (head, added)
+    return added
+
+
 def folder_files(rel_root: str) -> list[dict]:
     """List a folder's files as timeline nodes, timestamped by the git commit
     that ADDED each one (batch = that commit). `rel_root` is relative to
@@ -152,22 +196,7 @@ def folder_files(rel_root: str) -> list[dict]:
     if not root.exists():
         return []
 
-    # One pass: map repo-relative path → (short hash, unix add-time). git log
-    # is newest-first, so overwriting leaves the EARLIEST add for each path.
-    added: dict[str, tuple[str, int]] = {}
-    proc = subprocess.run(
-        ["git", "-C", str(filestore.FILES_ROOT), "log", "--diff-filter=A",
-         "--name-only", "--format=__C__|%h|%at", "--", f"{rel_root}/"],
-        capture_output=True, text=True,
-    )
-    cur: tuple[str, int] | None = None
-    for line in proc.stdout.splitlines():
-        if line.startswith("__C__|"):
-            _, h, ts = line.split("|")
-            cur = (h, int(ts))
-        elif line.strip() and cur is not None:
-            added[line.strip()] = cur
-
+    added = _add_dates(rel_root)
     nodes: list[dict] = []
     for p in sorted(root.rglob("*")):
         if not p.is_file() or p.name == ".gitkeep":
