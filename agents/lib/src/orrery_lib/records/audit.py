@@ -1,14 +1,14 @@
 """Do the registers, BOMs and part folders agree? Read-only: reports, never fixes.
 
-The checks and their IDs are the skill's (`references/consistency-checks.md`). Drawing,
-build and software checks join as those stages arrive."""
+The checks and their IDs are the skill's (`references/consistency-checks.md`). Build and
+software checks join as those stages arrive."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 
-from . import rules
-from .store import Records
+from . import drawings, rules
+from .store import PartFile, Records
 
 ERROR, WARNING, INFO = "error", "warning", "info"
 _ORDER = {ERROR: 0, WARNING: 1, INFO: 2}
@@ -32,10 +32,17 @@ class Finding:
 
 def audit(rec: Records, only: set[str] | None = None) -> list[Finding]:
     """Every finding, worst first. `only`: just those about these part numbers."""
-    found = [*_registers(rec), *_sources(rec), *_boms(rec), *_folders(rec), *_documents(rec)]
+    found = [*_registers(rec), *_sources(rec), *_boms(rec), *_folders(rec), *_drawings(rec),
+             *_documents(rec)]
     if only is not None:
         found = [f for f in found if only & set(f.parts)]
     return sorted(found, key=lambda f: (_ORDER[f.severity], f.check, f.parts))
+
+
+def register_errors(rec: Records) -> list[str]:
+    """What's outright wrong in the registers and BOMs themselves, whatever the
+    folders hold. A change may not add to these."""
+    return [f.message for f in (*_registers(rec), *_sources(rec), *_boms(rec)) if f.severity == ERROR]
 
 
 def _registers(rec: Records) -> list[Finding]:
@@ -104,7 +111,7 @@ def _revision(rec: Records, p: dict) -> list[Finding]:
     if not rows:
         return [Finding("R6", WARNING, f"{n} is at rev {rev} with no rev history", [n],
                         fix="Add what changed and why")]
-    if rows[-1]["to_rev"] != rev:
+    if rules.design_rev(rows[-1]["to_rev"]) != rev:
         return [Finding("R6", WARNING, f"{n} is at rev {rev} but its history ends at "
                         f"{rows[-1]['to_rev'] or 'nothing'}", [n])]
     return []
@@ -118,12 +125,14 @@ def _mentions(rec: Records, n: str, text: str, where: str) -> list[Finding]:
 
 
 def _wrong_part(rec: Records, h: dict) -> list[Finding]:
-    """A history row that describes some other part by name."""
+    """A history row that describes some other part by name. One that also gives that
+    part's number (as BOM changes do) means to."""
     text, n = h["what_changed"].lower(), h["part_number"]
     own = rec.by_number[n]["description"].lower()
     for p in rec.parts:
         name = p["description"].lower()
-        if p["part_number"] != n and " " in name and name in text and own not in text:
+        if p["part_number"] != n and " " in name and name in text and own not in text \
+                and p["part_number"] not in text:
             return [Finding("R5", WARNING, f"a rev history row for {n} ({rec.by_number[n]['description']}) "
                             f"talks about '{p['description']}', which is {p['part_number']}",
                             [n, p["part_number"]], fix="Check which part it belongs to")]
@@ -260,8 +269,8 @@ def _part_files(rec: Records, p: dict) -> list[Finding]:
     if ahead:
         out.append(Finding("F3", WARNING, f"{n}: the folder has rev {', '.join(sorted(ahead))} but the "
                            f"register says {rev}", [n], fix="Bump the rev in the register"))
-    behind = [f for f in current if f.number == n and f.rev and rev and _newer(rev, f.rev)]
-    if behind:
+    behind = _behind(rec, p)
+    if behind and not (_is_drawn(rec, p) and _drawing_behind(rec, p)):  # see _drawings
         out.append(Finding("F3", WARNING, f"{n}: {len(behind)} file(s) are older than rev {rev}", [n],
                            [f.path for f in behind], fix="Update them, or move them to archive/"))
     if unmarked := [f for f in current if f.number == n and not f.rev]:
@@ -275,6 +284,58 @@ def _part_files(rec: Records, p: dict) -> list[Finding]:
         ) if not ok]
         if lacking:
             out.append(Finding("F4", WARNING, f"{n}: the folder is missing {' and '.join(lacking)}", [n]))
+    return out
+
+
+def _behind(rec: Records, p: dict) -> list[PartFile]:
+    """Current files of an older rev than the register's."""
+    return [f for f in rec.files(p["part_number"]) if not f.archived and f.number == p["part_number"]
+            and f.rev and p["rev"] and _newer(p["rev"], f.rev)]
+
+
+def _drawing_behind(rec: Records, p: dict) -> PartFile | None:
+    drawing = rec.drawing_of(p["part_number"])
+    return drawing if drawing and drawing.rev and p["rev"] and _newer(p["rev"], drawing.rev) else None
+
+
+def _is_drawn(rec: Records, p: dict) -> bool:
+    """Does this part have an assembly or modification drawing of its own?"""
+    cls = rules.class_of(p["part_number"])
+    return cls in ("100", "200") or (rules.has_bom(p) and bool(rec.lines_of(p["part_number"])))
+
+
+def _drawings(rec: Records) -> list[Finding]:
+    out: list[Finding] = []
+    for p in rec.parts:
+        n = p["part_number"]
+        if p["status"] == "Obsolete" or not _is_drawn(rec, p):
+            continue
+        name = f"{n} ({p['description']})"
+        check = drawings.compare(rec, n)
+        if check is None:
+            if rec.lines_of(n):
+                out.append(Finding("D1", WARNING, f"{name} has a BOM but no drawing yet", [n]))
+            continue
+        at = [check.path]
+        if _drawing_behind(rec, p):
+            others = len([f for f in _behind(rec, p) if f.path != check.path])
+            out.append(Finding("D2", WARNING, f"{name} is at rev {p['rev']} but its drawing is still {check.rev}"
+                               + (f", and so are {others} other file(s)" if others else ""),
+                               [n], at, fix=f"Upload the {p['rev']} drawing"))
+            continue  # an old drawing is expected to differ
+        if check.problem:
+            out.append(Finding("D3", WARNING, f"{name}: {check.problem}", [n], at))
+        if check.differences:
+            more = len(check.differences) - 4
+            out.append(Finding("D3", ERROR, f"{name}: the drawing and the BOM differ: "
+                               + "; ".join(check.differences[:4]) + (f"; and {more} more" if more > 0 else ""),
+                               [n], at, fix="Correct whichever is wrong"))
+        if check.unnumbered:
+            out.append(Finding("D3", WARNING, f"{name}: the drawing lists {', '.join(check.unnumbered)} "
+                               "without a part number", [n], at, fix="Give each a part number"))
+        if check.renamed:
+            out.append(Finding("D3", INFO, f"{name}: {len(check.renamed)} name(s) on the drawing differ from "
+                               "the parts master", [n], at))
     return out
 
 

@@ -261,16 +261,6 @@ export default function CompanyHome() {
     return all.filter((p) => funcOf(p) === selected);
   }, [home, selected, funcOf]);
 
-  const resolve = async (id: string, ok: boolean) => {
-    try {
-      if (ok) await api.approveProposal(id);
-      else await api.rejectProposal(id);
-      await load();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-    }
-  };
-
   // Ask config: company core → the executive assistant (cross-function); a
   // function routes to its own agent. Agentless functions show a disabled bar
   // honestly reflecting `agent: null`.
@@ -400,8 +390,7 @@ export default function CompanyHome() {
           funcOf={funcOf}
           showFunc={selected === "company"}
           scopeLabel={selFn ? selFn.name : "any function"}
-          onApprove={(id) => void resolve(id, true)}
-          onReject={(id) => void resolve(id, false)}
+          onDecided={() => void load()}
           reminderSource={selFn ? fnTimeline : home?.timeline ?? []}
           onReminderSelect={(r) => {
             const fnKey = r.function ?? selFn?.key;

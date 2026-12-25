@@ -8,13 +8,17 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
+
+from orrery_lib.records.changes import KIND as RECORD_CHANGE
 
 from . import commit_path
 from .agents import REGISTRY
 from .auth import current_user
 from .db import get_db
+from .engineering import records
 from .governance import execute_proposal
 from .models import ProposalRecord, User
 from .permissions import is_admin, require_admin
@@ -45,7 +49,8 @@ def list_approvals(
 
 
 def _get_pending(db: DbSession, proposal_id: uuid.UUID) -> ProposalRecord:
-    rec = db.get(ProposalRecord, proposal_id)
+    """Holds the row until this decision is saved, so nobody else can decide it too."""
+    rec = db.get(ProposalRecord, proposal_id, with_for_update=True, populate_existing=True)
     if rec is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "proposal not found")
     if rec.status != "pending":
@@ -61,9 +66,12 @@ async def approve(
     user: User = Depends(require_admin),
     db: DbSession = Depends(get_db),
 ) -> ProposalRecord:
-    rec = _get_pending(db, proposal_id)
+    # Off the event loop: it waits if someone else is deciding the same one.
+    rec = await run_in_threadpool(_get_pending, db, proposal_id)
     rec.decided_by = user.id
-    if rec.kind in commit_path.FILE_OPS:
+    if rec.kind == RECORD_CHANGE:
+        await run_in_threadpool(records.carry_out, db, rec, user)
+    elif rec.kind in commit_path.FILE_OPS:
         # Human file mutations are performed by the backend, not the agent.
         try:
             commit_path.execute_file_op(db, rec.kind, rec.payload)

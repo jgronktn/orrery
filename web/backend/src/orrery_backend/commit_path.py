@@ -19,14 +19,23 @@ import shutil
 import uuid as uuidlib
 from datetime import datetime, timezone
 
-from fastapi import BackgroundTasks
-from sqlalchemy import select
+from fastapi import BackgroundTasks, HTTPException, status
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session as DbSession
 
 from orrery_lib import docstore, filestore
+from orrery_lib.records.store import protected_reason
 
 from . import functions, projectstore
-from .models import Catalog, ProposalRecord, Project, User
+from .models import (
+    Catalog,
+    Project,
+    ProjectDocumentLink,
+    ProposalRecord,
+    ShipmentDocument,
+    TaskDocument,
+    User,
+)
 from .slack import notify_approval
 
 _log = logging.getLogger("orrery.commit_path")
@@ -53,6 +62,13 @@ def _max_floor(*paths: str | None) -> str:
         key=lambda r: _ORDER[r],
         default="low",
     )
+
+
+def refuse_protected(*paths: str | None) -> None:
+    """Nobody changes the engineering registers, exports or release packages by hand."""
+    for path in paths:
+        if path and (reason := protected_reason(path)):
+            raise HTTPException(status.HTTP_409_CONFLICT, reason)
 
 
 def _embed(catalog_id: str, text: str, meta: dict) -> None:
@@ -94,6 +110,8 @@ def add_file(
         rel_root = f"projects/{project.slug}"
         ckind, cid = "project", project.id
     fn = project.function or functions.DEFAULT_PROJECT_FUNCTION
+    if dest_dir:
+        refuse_protected(f"{dest_dir}/{projectstore._safe_name(filename)}")
 
     rel_path, _name = projectstore.save_to(
         rel_root, filename, data, subdir=dest_dir,
@@ -153,6 +171,7 @@ def remove_file(db: DbSession, cat: Catalog, *, actor: User) -> None:
     """Delete a cataloged file (project OR function): git-remove the bytes by
     its store path, drop its embeddings, and delete the row. Git history retains
     it (recoverable)."""
+    refuse_protected(cat.path)
     projectstore.delete_at(
         cat.path, author_name=actor.display_name, author_email=actor.email
     )
@@ -174,6 +193,7 @@ def execute_file_op(db: DbSession, kind: str, payload: dict) -> None:
     }
 
     if kind == "folder_delete":
+        refuse_protected(payload["rel_path"])
         _execute_folder_delete(db, payload["rel_path"], author)
         return
 
@@ -181,6 +201,7 @@ def execute_file_op(db: DbSession, kind: str, payload: dict) -> None:
     dest: str | None = payload.get("dest")
     cat = db.get(Catalog, uuidlib.UUID(payload["catalog_id"])) if payload.get("catalog_id") else None
     full_src = filestore.FILES_ROOT / src
+    refuse_protected(src, dest)
 
     if kind == "file_delete":
         if full_src.exists():
@@ -194,26 +215,38 @@ def execute_file_op(db: DbSession, kind: str, payload: dict) -> None:
     assert dest is not None
     name = dest.rsplit("/", 1)[-1]
     full_dest = filestore.FILES_ROOT / dest
+    if full_dest.exists():
+        raise HTTPException(status.HTTP_409_CONFLICT, f"There's already a file called {name} there.")
     full_dest.parent.mkdir(parents=True, exist_ok=True)
     os.rename(full_src, full_dest)
     filestore.git_commit([src, dest], f"files: {kind.split('_')[1]} {src} → {dest}", **author)
-    if cat is not None:
-        ext = name.rsplit(".", 1)[-1].lower() if "." in name else None
-        cat.path = dest
-        cat.title = name
-        cat.ext = ext
-        cat.type = projectstore._type_for_ext(ext or "")
-        cat.synthesized = "pending"  # moved/renamed → re-digest next synthesis pass
-        if "new_facet" in payload:
-            cat.sub_function = payload["new_facet"]
-        db.flush()
-        if cat.extracted_text:
-            docstore.index_file(
-                str(cat.id), cat.extracted_text, path=dest, title=name,
-                container_kind=cat.container_kind,
-                container_id=str(cat.container_id) if cat.container_id else None,
-                function=cat.function, source=cat.source,
-            )
+    follow_move(db, src, dest)
+    if cat is not None and "new_facet" in payload:
+        cat.sub_function = payload["new_facet"]
+
+
+def follow_move(db: DbSession, src: str, dest: str) -> None:
+    """Point everything that knew a file by its old path at the new one. Caller commits."""
+    for link in (ProjectDocumentLink, TaskDocument, ShipmentDocument):
+        db.execute(update(link).where(link.doc_path == src).values(doc_path=dest))
+    cat = db.scalar(select(Catalog).where(Catalog.path == src))
+    if cat is None:
+        return
+    name = dest.rsplit("/", 1)[-1]
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else None
+    cat.path = dest
+    cat.title = name
+    cat.ext = ext
+    cat.type = projectstore._type_for_ext(ext or "")
+    cat.synthesized = "pending"  # moved/renamed → re-digest next synthesis pass
+    db.flush()
+    if cat.extracted_text:
+        docstore.index_file(
+            str(cat.id), cat.extracted_text, path=dest, title=name,
+            container_kind=cat.container_kind,
+            container_id=str(cat.container_id) if cat.container_id else None,
+            function=cat.function, source=cat.source,
+        )
 
 
 def route_file_op(

@@ -12,13 +12,16 @@ from sqlalchemy.orm import Session as DbSession
 from orrery_lib import docstore
 from orrery_lib.records import rules, store
 from orrery_lib.records.boards import components
+from orrery_lib.records.audit import ERROR, WARNING, audit
 from orrery_lib.records.find import find
+from orrery_lib.records.review import open_points
 
 from ..auth import current_user
 from ..db import get_db
 from ..functions_api import _resolve_stream
 from ..models import User
 from ..schemas import (
+    AttentionOut,
     BoardUseOut,
     DatasheetHitOut,
     PartDetailOut,
@@ -91,6 +94,34 @@ def search_parts(
     )
 
 
+@router.get("/attention", response_model=list[AttentionOut])
+def needs_attention(
+    user: User = Depends(current_user), db: DbSession = Depends(get_db)
+) -> list[AttentionOut]:
+    """What the checks find, part by part, errors first."""
+    rec = _records(user, db)
+    if rec is None:
+        return []
+    by_part: dict[str, AttentionOut] = {}
+    for f in audit(rec):
+        if f.severity not in (ERROR, WARNING):
+            continue
+        n = f.parts[0] if f.parts else ""
+        entry = by_part.setdefault(n, AttentionOut(
+            part_number=n, description=rec.by_number.get(n, {}).get("description", ""), points=[]))
+        entry.points.append(_point(f.message, n, entry.description))
+    return list(by_part.values())
+
+
+def _point(message: str, number: str, description: str) -> str:
+    """A finding as it reads under the part's own name."""
+    for name in (f"{number} ({description})", number):
+        if number and message.startswith(name):
+            message = message[len(name):].lstrip(": ")
+            break
+    return message[:1].upper() + message[1:]
+
+
 @router.get("/{part_number}", response_model=PartDetailOut)
 def get_part(
     part_number: str,
@@ -121,4 +152,5 @@ def get_part(
         history=rec.history_of(part_number),
         files=[{"path": f.path, "name": f.name, "archived": f.archived} for f in rec.files(part_number)],
         live_folder=rec.folders.get(part_number),
+        open_points=[_point(m, part_number, part["description"]) for m in open_points(rec, part_number)],
     )

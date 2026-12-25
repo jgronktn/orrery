@@ -300,6 +300,7 @@ def create_function_folder(
     name = projectstore._safe_name(body.name)
     if not name or name in {".git", "attachments"}:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid folder name")
+    commit_path.refuse_protected(f"{parent_full}/{name}")
     new_dir = filestore.FILES_ROOT / parent_full / name
     new_dir.mkdir(parents=True, exist_ok=True)
     keep = new_dir / ".gitkeep"

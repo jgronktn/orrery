@@ -71,6 +71,34 @@ def is_first_rev(rev: str) -> bool:
     return rev in ("", "X0")
 
 
+def next_rev(rev: str) -> str:
+    """X0 → X1, A → B. A part with no rev recorded starts at X0."""
+    if not rev:
+        return "X0"
+    m = _REV.fullmatch(rev)
+    if not m or rev == "Z":
+        raise ValueError(f"can't work out the rev after '{rev}'")
+    return f"X{int(m[1]) + 1}" if m[1] else chr(ord(m[2]) + 1)
+
+
+def design_rev(rev: str) -> str:
+    """The design rev inside a print iteration: X1.2 → X1. Others are unchanged."""
+    return rev.split(".")[0] if re.fullmatch(r"(X\d+|[A-Z])\.\d+", rev or "") else rev
+
+
+def split_qty(text: str) -> tuple[str, str]:
+    """"300 mm" → ("300", "mm"); "AR" and "2" have no unit."""
+    text = text.strip()
+    m = re.fullmatch(r"([\d.]+)\s*(mm|cm|m|in|ft|ml|g|oz|ea)\.?", text, re.I)
+    if m:
+        return m[1], "" if m[2].lower() == "ea" else m[2]
+    return ("AR" if text.upper() == "AR" else text), ""
+
+
+def is_qty(text: str) -> bool:
+    return text == "AR" or bool(re.fullmatch(r"\d+(\.\d+)?|\.\d+", text) and float(text) > 0)
+
+
 def has_bom(part: dict) -> bool:
     """May this part be the parent of a BOM line?"""
     cls = class_of(part["part_number"])

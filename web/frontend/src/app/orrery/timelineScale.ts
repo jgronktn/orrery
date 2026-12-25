@@ -78,6 +78,7 @@ export const TYPE_COLOR: Record<string, string> = {
   note: "#66707f", // muted slate
   decision: "#4f8073", // muted teal-green
   shipment: "#7a5c3e", // kraft brown (an OPS shipment record)
+  change: "#5b6b4a", // moss (a change to the engineering records)
   other: "#79776b", // greige
 };
 export const TYPE_LABEL: Record<string, string> = {
@@ -94,6 +95,7 @@ export const TYPE_LABEL: Record<string, string> = {
   note: "Note",
   decision: "Decision",
   shipment: "Shipment",
+  change: "Records change",
   other: "File",
 };
 
@@ -105,10 +107,10 @@ export function typeLabel(n: TimelineNode): string {
 }
 
 /** Curated "activity" = dropped docs/emails + action items/reminders/
- * milestones (id doc:/task:). Native git-scanned corpus files (file:) are
+ * milestones (id doc:/task:), shipments and changes to the engineering records. Native git-scanned corpus files (file:) are
  * excluded unless the user opts to show all. */
 export function isActivity(n: TimelineNode): boolean {
-  return n.id.startsWith("doc:") || n.id.startsWith("task:") || n.id.startsWith("ship:");
+  return ["doc:", "task:", "ship:", "change:"].some((prefix) => n.id.startsWith(prefix));
 }
 
 /** The shipment id behind an OPS shipment timeline node, else null. */

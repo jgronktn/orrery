@@ -3,15 +3,17 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ApiError,
   api,
+  type PartAttention,
   type PartDetail,
   type PartLine,
   type PartSearch,
 } from "../../api/client";
+import { Points } from "./ApprovalList";
 import type { PreviewFile } from "./FileViewer";
 
 // The Engineering function's Parts section: search the part registers, our
-// datasheets and the components on our boards, and look at one part. Read-only:
-// changes are asked of the engineering agent.
+// datasheets and the components on our boards, look at one part, and see which
+// ones need attention. Read-only: changes are asked of the engineering agent.
 
 const CLASSES: [string, string][] = [
   ["100", "Top assemblies"],
@@ -47,6 +49,7 @@ export function PartsPanel({
   const [status, setStatus] = useState("");
   const [found, setFound] = useState<PartSearch | null>(null);
   const [openPart, setOpenPart] = useState<string | null>(null);
+  const [attention, setAttention] = useState(false); // showing what needs attention
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -80,6 +83,7 @@ export function PartsPanel({
           onChange={(e) => {
             setQ(e.target.value);
             setOpenPart(null);
+            setAttention(false);
           }}
           placeholder="Search by number, name, spec, maker…"
           aria-label="Search parts"
@@ -90,6 +94,7 @@ export function PartsPanel({
           onChange={(e) => {
             setCls(e.target.value);
             setOpenPart(null);
+            setAttention(false);
           }}
           aria-label="Class"
           className={select}
@@ -106,6 +111,7 @@ export function PartsPanel({
           onChange={(e) => {
             setStatus(e.target.value);
             setOpenPart(null);
+            setAttention(false);
           }}
           aria-label="Status"
           className={select}
@@ -115,6 +121,20 @@ export function PartsPanel({
             <option key={s}>{s}</option>
           ))}
         </select>
+        <button
+          onClick={() => {
+            setAttention((v) => !v || openPart !== null);
+            setOpenPart(null);
+          }}
+          aria-pressed={attention}
+          className={`rounded-lg border px-2.5 py-1 text-[12px] ${
+            attention
+              ? "border-ink bg-ink text-[#f6f4ef]"
+              : "border-line-soft bg-white text-strong-alt hover:bg-rowhover"
+          }`}
+        >
+          Needs attention
+        </button>
       </div>
 
       {openPart ? (
@@ -123,9 +143,12 @@ export function PartsPanel({
           number={openPart}
           accent={accent}
           onBack={() => setOpenPart(null)}
+          backTo={attention ? "Needs attention" : "All parts"}
           onOpenPart={setOpenPart}
           onOpenFile={onOpenFile}
         />
+      ) : attention ? (
+        <AttentionList onOpenPart={setOpenPart} />
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           {error && <p className="px-5 py-2.5 text-[12px] text-[#8a4a3c]">{error}</p>}
@@ -245,15 +268,58 @@ export function PartsPanel({
   );
 }
 
+/** Parts whose register, BOM, drawing or folder doesn't add up yet, worst first. */
+function AttentionList({ onOpenPart }: { onOpenPart: (number: string) => void }) {
+  const [parts, setParts] = useState<PartAttention[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .partsNeedingAttention()
+      .then(setParts)
+      .catch((e) => setError(errText(e, "Couldn't check the parts")));
+  }, []);
+
+  if (error) return <Empty>{error}</Empty>;
+  if (!parts) return <Empty>Checking…</Empty>;
+  if (!parts.length) return <Empty>Nothing needs attention.</Empty>;
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <p className="border-b border-hairline px-5 py-2 text-[12px] text-hint">
+        {parts.length} {parts.length === 1 ? "part has" : "parts have"} something missing or out of
+        step. Ask the engineering agent to go through them with you.
+      </p>
+      {parts.map((p) => (
+        <button
+          key={p.part_number}
+          onClick={() => onOpenPart(p.part_number)}
+          className="block w-full border-b border-hairline px-5 py-2.5 text-left hover:bg-rowhover"
+        >
+          <span className="flex items-baseline gap-3 text-[12.5px]">
+            <span className="shrink-0 font-mono text-[11.5px] text-strong">{p.part_number}</span>
+            <span className="min-w-0 truncate font-medium text-ink">{p.description}</span>
+          </span>
+          {p.points.map((x) => (
+            <span key={x} className="mt-0.5 block break-words text-[11.5px] text-muted">
+              {x}
+            </span>
+          ))}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function PartView({
   number,
   accent,
+  backTo,
   onBack,
   onOpenPart,
   onOpenFile,
 }: {
   number: string;
   accent: string;
+  backTo: string;
   onBack: () => void;
   onOpenPart: (number: string) => void;
   onOpenFile: (file: PreviewFile) => void;
@@ -276,7 +342,7 @@ function PartView({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
       <button onClick={onBack} className="text-[12px] text-muted hover:text-ink">
-        ← All parts
+        ← {backTo}
       </button>
       {error && <p className="py-3 text-[12px] text-[#8a4a3c]">{error}</p>}
       {part && (
@@ -299,7 +365,14 @@ function PartView({
             />
             <Field name="Folder" value={part.live_folder ?? part.folder} />
             <Field name="Notes" value={part.notes} />
+            <Field name="Last checked" value={part.checked || "Not yet"} />
           </dl>
+
+          {!!part.open_points?.length && (
+            <div className="mt-3 rounded-lg bg-paper-alt px-3 py-2 text-[12px] text-strong">
+              <Points title="Needs attention" points={part.open_points} />
+            </div>
+          )}
 
           {!!part.bom.length && (
             <Block title="Made from">

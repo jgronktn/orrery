@@ -649,8 +649,8 @@ without a project linking them.
 
 The engineering agent will keep the part numbers, BOMs, document register and build
 records, following the `engineering-records` skill in `config/engineering/skills/`. It
-ships in five stages. Stage 1 is import, look-up, part search and audit; the agent can't
-change a record yet.
+ships in five stages. Stage 1 is import, look-up, part search and audit, with nothing
+written; Stage 2 (below) is changes.
 
 **Files, not tables.** The registers are CSV files in `engineering/00_index/`. The file
 store already keeps every version, people can open the files, and there is one copy of
@@ -670,6 +670,46 @@ Released means qualified.
 
 Would reconsider when: the registers grow past what reads quickly on every request, or
 two people often need to change them at once.
+
+## 2026-12-25 — Record changes: the agent prepares, an admin approves, code writes
+
+Stage 2 of the engineering records. The registers are now the master copy, and the parts
+master workbook they were imported from is retired.
+
+**One request, one change.** Everything a request needs (a new part, its BOM line, the
+assembly's rev) is staged as steps and approved together. The agent's tools do no I/O:
+they work the steps out against the current records and return the exact rows and file
+moves, and the approval card shows the same. `orrery_lib/records/changes.py` does that for
+both the agent's preview and the real thing, so they can't differ.
+
+**Always approved by an admin,** including an admin's own requests. Partners and members
+can ask. Marking a part Obsolete is high risk.
+
+**All or nothing.** `engineering/records.py` in the backend is the only code that writes
+the registers after import. Under the file store's lock it works the change out again,
+refuses if the rows it touches are no longer what the card showed, issues the real numbers, writes
+everything and makes one commit, or puts everything back. Numbers on a card are
+provisional until then.
+
+**A rev for a design change, not for a correction.** Fixing a record that was wrong
+doesn't bump the assembly's rev; changing the design does, once per approved change. One change can
+hold both.
+
+**Records don't wait for drawings.** A part can move to a new rev before its files exist
+here. It shows under "Needs attention" until they're uploaded, and code compares an
+uploaded drawing's parts list with the BOM. Work through the backlog one assembly at a
+time; what's done is recorded on the parts, so it can stop and resume.
+
+**Nobody edits registers by hand,** admins included. The file screens refuse to replace,
+rename, move or delete them. Nothing deletes a record: parts become Obsolete, files are
+archived.
+
+**Engineering runs on Claude Sonnet 5.6.** On the same scripted conversations Sonnet 4.6
+missed confirmations and asked about things it had been told; Sonnet 5.6 got them right
+and costs less. Corporate and Operations stay on 4.6 until they're tested the same way.
+
+Would reconsider when: approving every small change gets tedious (build logs in Stage 4
+are the likely case), or two people keep getting "the records have changed" refusals.
 
 ## Where we left off (2026-06-26)
 
@@ -739,5 +779,6 @@ console sender today).
 - Containers run **non-root** (host uid on dev). A root-owned legacy mount
   (e.g. an old `logs/actions.jsonl`) must be re-chowned or the agent can't
   write it.
-- `gateway/config.yaml` lists three model aliases; agents pick one via
-  `ORRERY_MODEL` (default `claude-sonnet`).
+- `gateway/config.yaml` lists the model aliases; agents pick one via
+  `ORRERY_MODEL` in the compose files (default `claude-sonnet`; engineering uses
+  `claude-sonnet-5-6`).

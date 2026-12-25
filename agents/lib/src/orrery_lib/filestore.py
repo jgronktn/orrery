@@ -15,11 +15,15 @@ identity. No Drive API anywhere here.
 """
 from __future__ import annotations
 
+import fcntl
 import io
 import os
 import re
 import subprocess
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -345,6 +349,39 @@ def list_dir(root: Path, relpath: str = "") -> list[dict]:
 # ── writes (with git versioning) ────────────────────────────────────
 
 
+_LOCK_WAIT = 60.0  # seconds
+_held = threading.local()
+
+
+@contextmanager
+def write_lock() -> Iterator[None]:
+    """One writer at a time, across threads and containers: a commit takes everything
+    staged, so two writers at once would mix their files. Taking it again inside
+    itself is fine."""
+    if getattr(_held, "depth", 0):
+        _held.depth += 1
+        try:
+            yield
+        finally:
+            _held.depth -= 1
+        return
+    with open(FILES_ROOT / ".git" / "orrery-write.lock", "a") as f:
+        deadline = time.monotonic() + _LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("another change to the files is still being saved; try again") from None
+                time.sleep(0.05)
+        _held.depth = 1
+        try:
+            yield
+        finally:
+            _held.depth = 0  # closing the file releases the lock
+
+
 def git_commit(
     rel_paths: list[str],
     message: str,
@@ -365,10 +402,11 @@ def git_commit(
         "GIT_COMMITTER_EMAIL": email,
     }
     base = ["git", "-C", str(FILES_ROOT)]
-    subprocess.run([*base, "add", *rel_paths], check=True, env=env, capture_output=True)
-    result = subprocess.run(
-        [*base, "commit", "-m", message], env=env, capture_output=True, text=True
-    )
+    with write_lock():
+        subprocess.run([*base, "add", *rel_paths], check=True, env=env, capture_output=True)
+        result = subprocess.run(
+            [*base, "commit", "-m", message], env=env, capture_output=True, text=True
+        )
     if result.returncode != 0 and "nothing to commit" not in (
         result.stdout + result.stderr
     ):

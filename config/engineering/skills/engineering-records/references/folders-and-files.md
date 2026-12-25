@@ -10,6 +10,7 @@ engineering/
     REG-SYS-001_rev-history.csv
     REG-SYS-001_bom-lines.csv
     REG-SYS-002_document-register.csv
+    REG-SYS-002_document-history.csv
     PROC-SYS-001_numbering-rules.md
     exports/                          generated workbooks for people; never edited
   01_parts/

@@ -12,9 +12,11 @@ from dataclasses import dataclass
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from orrery_lib.records.changes import KIND as RECORD_CHANGE
 from orrery_lib.schema import (
     AgentCallback,
     AgentRequest,
@@ -27,6 +29,7 @@ from .agent_scope import scope_for, visible_links
 from .auth import current_user
 from .config import settings
 from .db import get_db
+from .engineering import records
 from .governance import classify, execute_proposal
 from .models import (
     Conversation,
@@ -235,6 +238,9 @@ async def send_message(
         db.add(conv)
         db.flush()
 
+    if earlier := records.for_agent(db, conv.id):
+        project_context = (project_context or {}) | {"record_changes": earlier}
+
     history = [
         ConversationTurn(role=m.role, content=m.content) for m in conv.messages
     ]
@@ -264,7 +270,7 @@ async def send_message(
     # admin's approval (with a Slack heads-up). The honest, possibly-overridden
     # risk is reflected back into the stored message so the UI and queue agree.
     for p in answer.proposals:
-        final = classify(p.kind, p.risk.value, for_admin=is_admin(user))
+        final = classify(p.kind, p.risk.value, for_admin=is_admin(user), payload=p.payload)
         p.risk = Risk(final)
         record = ProposalRecord(
             user_id=user.id,
@@ -280,6 +286,10 @@ async def send_message(
         )
         db.add(record)
         db.flush()
+        if p.kind == RECORD_CHANGE and p.payload.get("replaces"):
+            await run_in_threadpool(records.replace_pending, db, record)
+        if record.status != "pending":
+            continue
         if final == "low":
             record.decided_by = user.id
             await execute_proposal(db, record, agent.url)

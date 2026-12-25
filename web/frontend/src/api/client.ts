@@ -44,6 +44,9 @@ export type ShipmentIn = components["schemas"]["ShipmentIn"];
 export type PartSearch = components["schemas"]["PartSearchOut"];
 export type PartDetail = components["schemas"]["PartDetailOut"];
 export type PartLine = components["schemas"]["PartLineOut"];
+export type PartAttention = components["schemas"]["AttentionOut"];
+export type ChangePreview = components["schemas"]["ChangePreview"];
+export type RowChange = components["schemas"]["RowChange"];
 
 export class ApiError extends Error {
   status: number;
@@ -411,6 +414,7 @@ export const api = {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
     return request<PartSearch>(`/api/engineering/parts?${qs}`);
   },
+  partsNeedingAttention: () => request<PartAttention[]>("/api/engineering/parts/attention"),
   getPart: (number: string) =>
     request<PartDetail>(`/api/engineering/parts/${encodeURIComponent(number)}`),
 

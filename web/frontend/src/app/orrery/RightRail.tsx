@@ -1,12 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { ProposalRecord, TimelineNode } from "../../api/client";
-import { useAuth } from "../../auth/AuthContext";
-import { isAdmin } from "../../auth/roles";
+import { ApprovalList, useNewest } from "./ApprovalList";
 import { FunctionTimeline } from "./FunctionTimeline";
 import { ThinkingLabel } from "./ThinkingLabel";
-import { funcLabel, risk } from "./theme";
-import { relAgo } from "./time";
+import { funcLabel } from "./theme";
 import { daysFromNow, fmtDate, typeColor } from "./timelineScale";
 import { isActionable } from "./timelineSurface";
 
@@ -45,7 +43,7 @@ export function TimelinePanel({
 
 // ── Right-rail accordion: Pending approvals · Open items ────────────
 // Two selectable bars; one section open at a time. Open items open by
-// default. Open items = action items + reminders that aren't done yet
+// default, and approvals when a new request comes in. Open items = action items + reminders that aren't done yet
 // (notes, decisions, and milestones are ongoing records, not listed here).
 
 export function RailAccordion({
@@ -53,8 +51,7 @@ export function RailAccordion({
   funcOf,
   showFunc,
   scopeLabel,
-  onApprove,
-  onReject,
+  onDecided,
   reminderSource,
   onReminderSelect,
 }: {
@@ -62,12 +59,15 @@ export function RailAccordion({
   funcOf: (p: ProposalRecord) => string;
   showFunc: boolean;
   scopeLabel: string;
-  onApprove: (id: string) => void;
-  onReject: (id: string) => void;
+  onDecided: () => void;
   reminderSource: TimelineNode[];
   onReminderSelect?: (r: TimelineNode) => void;
 }) {
   const [open, setOpen] = useState<"approvals" | "items">("items");
+  const arrived = useNewest(approvals);
+  useEffect(() => {
+    if (arrived) setOpen("approvals");
+  }, [arrived]);
 
   // Open action items + reminders (not done). Overdue ones stay — they're
   // still open. Soonest/oldest first so what's due is at the top.
@@ -85,16 +85,19 @@ export function RailAccordion({
         count={approvals.length}
         onClick={() => setOpen("approvals")}
       />
-      {open === "approvals" && (
-        <ApprovalsBody
+      {/* Kept mounted, so what came of a decision is still there after a look elsewhere. */}
+      <div hidden={open !== "approvals"}>
+        <ApprovalList
           approvals={approvals}
-          funcOf={funcOf}
-          showFunc={showFunc}
-          scopeLabel={scopeLabel}
-          onApprove={onApprove}
-          onReject={onReject}
+          funcOf={showFunc ? funcOf : undefined}
+          onDecided={onDecided}
         />
-      )}
+        {approvals.length === 0 && (
+          <div className="px-5 py-6 text-center text-[12.5px] text-hint">
+            Nothing waiting in {scopeLabel}.
+          </div>
+        )}
+      </div>
       <RailBar
         label="Open items"
         open={open === "items"}
@@ -214,114 +217,6 @@ function OpenItemsBody({
         );
       })}
     </div>
-  );
-}
-
-// Pending approvals list (the accordion's other section). An admin sees
-// everyone's requests and decides; anyone else sees their own, waiting.
-function ApprovalsBody({
-  approvals,
-  funcOf,
-  showFunc,
-  scopeLabel,
-  onApprove,
-  onReject,
-}: {
-  approvals: ProposalRecord[];
-  funcOf: (p: ProposalRecord) => string;
-  showFunc: boolean;
-  scopeLabel: string;
-  onApprove: (id: string) => void;
-  onReject: (id: string) => void;
-}) {
-  const [open, setOpen] = useState<string | null>(null);
-  const canDecide = isAdmin(useAuth().user);
-  return (
-    <>
-      {approvals.length === 0 ? (
-        <div className="px-5 py-6 text-center text-[12.5px] text-hint">
-          Nothing waiting in {scopeLabel}.
-        </div>
-      ) : (
-        <div>
-          <div
-            className="grid items-center gap-2 px-5 pb-1 pt-2 font-mono text-[9.5px] uppercase tracking-[0.1em] text-faint-alt"
-            style={{ gridTemplateColumns: cols(showFunc) }}
-          >
-            {showFunc && <span>Func</span>}
-            <span>Risk</span>
-            <span>Proposal</span>
-          </div>
-          {approvals.map((p) => (
-            <div key={p.id} className="border-t border-hairline">
-              <button
-                onClick={() => setOpen(open === p.id ? null : p.id)}
-                className="grid w-full items-center gap-2 px-5 py-2 text-left hover:bg-rowhover"
-                style={{ gridTemplateColumns: cols(showFunc) }}
-              >
-                {showFunc && (
-                  <span className="font-mono text-[10px] text-muted-alt">
-                    {funcLabel(funcOf(p))}
-                  </span>
-                )}
-                <RiskTag level={p.risk} />
-                <span className="truncate text-[12.5px] text-strong">
-                  {p.summary}
-                </span>
-              </button>
-              {open === p.id && (
-                <div className="flex items-center justify-between gap-3 bg-paper px-5 py-2.5">
-                  <span className="min-w-0 font-mono text-[10px] text-hint">
-                    {canDecide && (
-                      <span className="block truncate text-muted">
-                        Requested by {p.requested_by}
-                      </span>
-                    )}
-                    {p.agent_id} · {p.kind} · {relAgo(Date.parse(p.created_at))}
-                  </span>
-                  {canDecide ? (
-                    <span className="flex shrink-0 gap-2">
-                      <button
-                        onClick={() => onReject(p.id)}
-                        className="rounded-lg border border-line-soft bg-white px-3 py-1 text-[12px] text-strong-alt hover:bg-rowhover"
-                      >
-                        Reject
-                      </button>
-                      <button
-                        onClick={() => onApprove(p.id)}
-                        className="rounded-lg bg-ink px-3 py-1 text-[12px] text-[#f6f4ef] hover:bg-ink-soft"
-                      >
-                        Approve
-                      </button>
-                    </span>
-                  ) : (
-                    <span className="shrink-0 text-[12px] text-muted">
-                      Waiting for an admin
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
-function cols(showFunc: boolean): string {
-  return showFunc ? "44px 46px 1fr" : "46px 1fr";
-}
-
-function RiskTag({ level }: { level: string }) {
-  const r = risk(level);
-  return (
-    <span
-      className="inline-block rounded px-1.5 py-0.5 text-center font-mono text-[9.5px] font-medium tracking-wide"
-      style={{ background: r.bg, color: r.fg }}
-    >
-      {r.label}
-    </span>
   );
 }
 

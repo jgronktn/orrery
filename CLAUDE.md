@@ -130,6 +130,13 @@ Orrery has its own authentication, independent of Google identity:
   lives in Postgres.
 - **Agent read tools never mutate.** Mutations go through the approval flow
   or bounded write paths (Drive's `drafts/`, Gmail drafts folder).
+  - **Engineering records (added 2026-12-25, user-approved):** the one case where
+    existing files change at an agent's request. The engineering agent *prepares* a
+    change to the registers in `engineering/00_index/` or to a part folder; its tools
+    do no I/O. The backend carries it out (`engineering/records.py`) only after an
+    admin approves, whoever asked. Files are archived or renamed, never deleted or
+    edited, and numbers are issued by code at that moment. Don't extend this to other
+    files or let any of it skip approval.
 - **Per-user Gmail tokens encrypted at rest** and never logged. Treat email
   content as the most sensitive data in the system.
 - **Risk classification is honest.** If an action is irreversible or public,

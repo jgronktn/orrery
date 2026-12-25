@@ -1,6 +1,6 @@
 """The agent's lookups over the engineering records: parts, BOMs, where-used, audit.
 
-READ-ONLY, like every tool on this agent. Each works only when the run may read the
+READ-ONLY (changes are prepared in change_tools.py). Each works only when the run may read the
 Engineering files, which the backend decides (scope.folders)."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic_ai import Agent, RunContext
 
 from orrery_lib import docstore
-from orrery_lib.records import drawings, rules, store
+from orrery_lib.records import drawings, review, rules, store
 from orrery_lib.records.audit import audit as run_audit
 from orrery_lib.records.find import find
 
@@ -19,7 +19,7 @@ _MAX_ROWS = 300
 _MAX_FINDINGS = 80
 
 
-def _records(ctx: RunContext) -> store.Records | str:
+def records_for(ctx: RunContext) -> store.Records | str:
     """The records, or why they can't be read."""
     if store.ENGINEERING not in ctx.deps.scope.folders:
         return "The engineering records aren't available in this conversation."
@@ -43,7 +43,7 @@ def _readable_file(ctx: RunContext, path: str, suffixes: tuple[str, ...]) -> Pat
         return f"No file found at '{path}'."
 
 
-def _both_names(rec: Records, line: dict) -> str:
+def _both_names(rec: store.Records, line: dict) -> str:
     """A BOM line's note beside what the register says, so neither is taken as settled."""
     child = rec.by_number.get(line["child"], {})
     says = "; ".join(t for t in (child.get("description"), child.get("material_spec")) if t)
@@ -54,11 +54,13 @@ def register(agent: Agent) -> None:
     @agent.tool
     async def read_skill_file(ctx: RunContext, path: str = "SKILL.md") -> str:
         """Read a file of the engineering-records skill: 'SKILL.md' first, then the
-        reference it points to (e.g. 'references/numbering.md') or a template."""
+        reference it points to (e.g. 'references/numbering.md') or a template. Needed
+        in every reply that prepares a change to the records."""
         base = (SKILLS_DIR / "engineering-records").resolve()
         target = (base / path.strip().removeprefix("engineering-records/")).resolve()
         if base not in target.parents or not target.is_file():
             return f"No skill file '{path}'. Start with SKILL.md."
+        ctx.deps.skill_read = True
         return target.read_text(encoding="utf-8")
 
     @agent.tool
@@ -83,7 +85,7 @@ def register(agent: Agent) -> None:
         whole class: 100 finished items, 200 subassemblies, 300 circuit boards, 400
         custom, 500 purchased, 700 labels, 800 software, 900 fixtures. `status`:
         Released (qualified), Prototype, Obsolete."""
-        rec = _records(ctx)
+        rec = records_for(ctx)
         if isinstance(rec, str):
             return rec
         found = find(rec, query, part_class=part_class, status=status,
@@ -122,7 +124,7 @@ def register(agent: Agent) -> None:
         file name carries). Compare the register's rev with the files' revs: when
         they differ, report both. `bom_notes` are notes on the BOM lines it's part of:
         if a drawing seems to name another part, size or material, tell the user."""
-        rec = _records(ctx)
+        rec = records_for(ctx)
         if isinstance(rec, str):
             return rec
         n = part_number.strip()
@@ -154,7 +156,7 @@ def register(agent: Agent) -> None:
         tree with a `level` on each line. Quantities are per one parent; AR = as
         required. A note "Drawing says '...'" means the drawing names that line
         differently: if it could be another part or size, tell the user."""
-        rec = _records(ctx)
+        rec = records_for(ctx)
         if isinstance(rec, str):
             return rec
         n = part_number.strip()
@@ -170,7 +172,7 @@ def register(agent: Agent) -> None:
     async def where_used(ctx: RunContext, part_number: str) -> dict | str:
         """Every assembly that uses a part directly, and the top-level items it ends
         up in. Boards' own component lists aren't part of this; use find_parts."""
-        rec = _records(ctx)
+        rec = records_for(ctx)
         if isinstance(rec, str):
             return rec
         n = part_number.strip()
@@ -192,7 +194,7 @@ def register(agent: Agent) -> None:
     async def next_free(ctx: RunContext, part_class: str) -> str:
         """The number the next part in a class would get (100, 200, 300, 400, 500,
         700, 800, 900). Advisory: it isn't reserved."""
-        rec = _records(ctx)
+        rec = records_for(ctx)
         if isinstance(rec, str):
             return rec
         try:
@@ -205,9 +207,8 @@ def register(agent: Agent) -> None:
         """Check that the registers, BOMs and part folders agree. Give part numbers to
         check just those, or none to check everything. Findings are worst first; the
         check IDs are explained in the skill's references/consistency-checks.md.
-        Drawings and builds aren't checked yet. Summarize for the reader; don't
-        recite a long list."""
-        rec = _records(ctx)
+        Builds aren't checked yet. Summarize for the reader; don't recite a long list."""
+        rec = records_for(ctx)
         if isinstance(rec, str):
             return rec
         found = run_audit(rec, {n.strip() for n in part_numbers} if part_numbers else None)
@@ -217,6 +218,38 @@ def register(agent: Agent) -> None:
             "findings": [_drop_empty(vars(f)) for f in found[:_MAX_FINDINGS]],
             "left_out": max(0, len(found) - _MAX_FINDINGS),
         }
+
+    @agent.tool
+    async def review_list(ctx: RunContext, part_number: str | None = None) -> dict | str:
+        """What's left to go through to bring the records up to date with the user.
+        Without a part number: progress for each finished item. With one: its assemblies
+        in working order (innermost first), and for each the lines not yet confirmed and
+        the open points. `checked` is the day the user last confirmed a record, so this
+        is also where to pick up after a break."""
+        rec = records_for(ctx)
+        if isinstance(rec, str):
+            return rec
+        if not part_number:
+            return review.overview(rec)
+        n = part_number.strip()
+        return review.product(rec, n) if n in rec.by_number else f"{n} isn't in the register."
+
+    @agent.tool
+    async def check_drawing(ctx: RunContext, part_number: str) -> dict | str:
+        """Compare an assembly's current drawing with its BOM: parts, items, quantities
+        and names that differ, and whether the drawing is behind the register's rev. Use
+        it whenever a drawing has been uploaded; don't compare by eye."""
+        rec = records_for(ctx)
+        if isinstance(rec, str):
+            return rec
+        n = part_number.strip()
+        if n not in rec.by_number:
+            return f"{n} isn't in the register."
+        check = drawings.compare(rec, n)
+        if check is None:
+            return f"{n} has no drawing (.pptx named {n}_<rev>_...) in its folder."
+        out = _drop_empty(vars(check)) | {"register_rev": rec.by_number[n]["rev"]}
+        return out if check.differences or check.problem else out | {"result": "the parts list matches the BOM"}
 
     @agent.tool
     async def read_table(ctx: RunContext, path: str, sheet: str | None = None) -> dict | str:

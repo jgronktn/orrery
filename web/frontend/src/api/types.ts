@@ -1275,6 +1275,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/engineering/parts/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Needs Attention
+         * @description What the checks find, part by part, errors first.
+         */
+        get: operations["needs_attention_api_engineering_parts_attention_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/engineering/parts/{part_number}": {
         parameters: {
             query?: never;
@@ -1560,6 +1580,18 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * AttentionOut
+         * @description What the checks found about one part (blank: about the records as a whole).
+         */
+        AttentionOut: {
+            /** Part Number */
+            part_number: string;
+            /** Description */
+            description: string;
+            /** Points */
+            points: string[];
+        };
         /** AuthConfigOut */
         AuthConfigOut: {
             /** Allow Registration */
@@ -1620,6 +1652,22 @@ export interface components {
             /** File */
             file: string;
         };
+        /**
+         * ChangePreview
+         * @description What the person approving sees, and what they then get.
+         */
+        ChangePreview: {
+            /** Summary */
+            summary: string;
+            /** Rows */
+            rows?: components["schemas"]["RowChange"][];
+            /** Files */
+            files?: components["schemas"]["FileChange"][];
+            /** Issued */
+            issued?: string[];
+            /** Notices */
+            notices?: string[];
+        };
         /** CompanyOut */
         CompanyOut: {
             /** Name */
@@ -1656,6 +1704,36 @@ export interface components {
             part_number: string | null;
             /** Snippet */
             snippet: string;
+        };
+        /** FieldChange */
+        FieldChange: {
+            /** Name */
+            name: string;
+            /**
+             * Before
+             * @default
+             */
+            before: string;
+            /**
+             * After
+             * @default
+             */
+            after: string;
+        };
+        /** FileChange */
+        FileChange: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create_folder" | "archive" | "rename";
+            /** Path */
+            path: string;
+            /**
+             * To
+             * @default
+             */
+            to: string;
         };
         /** FileMoveIn */
         FileMoveIn: {
@@ -1838,6 +1916,8 @@ export interface components {
             folder: string;
             /** Notes */
             notes: string;
+            /** Checked */
+            checked: string;
             /** Used In */
             used_in: string[];
             /** Class Name */
@@ -1854,6 +1934,8 @@ export interface components {
             history: components["schemas"]["PartRevOut"][];
             /** Files */
             files: components["schemas"]["PartFileOut"][];
+            /** Open Points */
+            open_points: string[];
         };
         /** PartFileOut */
         PartFileOut: {
@@ -1906,6 +1988,8 @@ export interface components {
             folder: string;
             /** Notes */
             notes: string;
+            /** Checked */
+            checked: string;
             /** Used In */
             used_in: string[];
         };
@@ -2110,6 +2194,8 @@ export interface components {
             result?: {
                 [key: string]: unknown;
             } | null;
+            /** Error */
+            error?: string | null;
             /** Project Id */
             project_id?: string | null;
             /** Requested By */
@@ -2119,6 +2205,14 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            change?: components["schemas"]["ChangePreview"] | null;
+            /**
+             * Findings
+             * @default []
+             */
+            findings: string[];
         };
         /** RegisterIn */
         RegisterIn: {
@@ -2154,6 +2248,20 @@ export interface components {
          * @enum {string}
          */
         Risk: "low" | "medium" | "high";
+        /** RowChange */
+        RowChange: {
+            /** Register Name */
+            register_name: string;
+            /** Title */
+            title: string;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "added" | "changed" | "removed";
+            /** Fields */
+            fields: components["schemas"]["FieldChange"][];
+        };
         /** SearchHit */
         SearchHit: {
             /**
@@ -5108,6 +5216,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    needs_attention_api_engineering_parts_attention_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttentionOut"][];
                 };
             };
         };

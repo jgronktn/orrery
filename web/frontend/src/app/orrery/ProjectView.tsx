@@ -12,6 +12,7 @@ import {
 } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { isAdmin } from "../../auth/roles";
+import { ApprovalList } from "./ApprovalList";
 import { FileViewer, type PreviewFile } from "./FileViewer";
 import { FunctionFiles } from "./FunctionFiles";
 import { LinkControls } from "./ProjectLinks";
@@ -299,16 +300,6 @@ export default function ProjectView() {
       fail(e);
     }
   };
-  const resolve = async (pid: string, okay: boolean) => {
-    try {
-      if (okay) await api.approveProposal(pid);
-      else await api.rejectProposal(pid);
-      loadApprovals();
-      refresh();
-    } catch (e) {
-      fail(e);
-    }
-  };
   const onAsk = async (prompt: string) => {
     if (!agentId) return;
     setPreview(null); // surface the Conversation pane over any open file
@@ -526,11 +517,13 @@ export default function ProjectView() {
                 tasks={tasks}
                 editable={new Set(nodes.filter((n) => n.can_edit).map((n) => n.id))}
                 approvals={projApprovals}
-                canDecide={admin}
                 accent={accent}
                 onSelect={(taskId) => setSelectedId(`task:${taskId}`)}
                 onComplete={(taskId) => void setTaskStatus(taskId, "done")}
-                onResolve={resolve}
+                onDecided={() => {
+                  loadApprovals();
+                  refresh();
+                }}
               />
             )}
           </div>
@@ -552,26 +545,33 @@ function OpenItems({
   tasks,
   editable,
   approvals,
-  canDecide,
   accent,
   onSelect,
   onComplete,
-  onResolve,
+  onDecided,
 }: {
   tasks: Task[];
   editable: Set<string>; // timeline ids this person may change
   approvals: ProposalRecord[];
-  canDecide: boolean;
   accent: string;
   onSelect: (taskId: string) => void;
   onComplete: (taskId: string) => void;
-  onResolve: (id: string, okay: boolean) => void;
+  onDecided: () => void;
 }) {
   // Only actionable items (action item / milestone / reminder) that aren't done.
   // Notes and Decisions are ongoing records and never appear here.
   const open = tasks.filter((t) => isActionable(t.kind) && t.status !== "done");
   return (
     <div className="flex h-full flex-col">
+      {/* The list stays when it empties, to show what came of a decision. */}
+      <div className="max-h-[60%] shrink-0 overflow-y-auto">
+        {approvals.length > 0 && (
+          <div className="px-5 pb-2 pt-3.5 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
+            Pending approvals · {approvals.length}
+          </div>
+        )}
+        <ApprovalList approvals={approvals} onDecided={onDecided} />
+      </div>
       <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
         <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
           Open items · {open.length}
@@ -634,38 +634,6 @@ function OpenItems({
               </div>
             );
           })
-        )}
-
-        {approvals.length > 0 && (
-          <div className="mt-2 border-t border-hairline pt-2">
-            <div className="px-5 pb-1 font-mono text-[9.5px] uppercase tracking-[0.12em] text-faint-alt">
-              Pending approvals · {approvals.length}
-            </div>
-            {approvals.map((p) => (
-              <div key={p.id} className="px-5 py-2">
-                <div className="text-[12.5px] text-strong">{p.summary}</div>
-                <div className="mt-0.5 text-[11.5px] text-hint">
-                  {canDecide ? `Requested by ${p.requested_by}` : "Waiting for an admin"}
-                </div>
-                {canDecide && (
-                  <div className="mt-1 flex gap-2">
-                    <button
-                      onClick={() => onResolve(p.id, false)}
-                      className="rounded-lg border border-line-soft bg-white px-2.5 py-0.5 text-[11.5px] text-strong-alt hover:bg-rowhover"
-                    >
-                      Reject
-                    </button>
-                    <button
-                      onClick={() => onResolve(p.id, true)}
-                      className="rounded-lg bg-ink px-2.5 py-0.5 text-[11.5px] text-[#f6f4ef] hover:bg-ink-soft"
-                    >
-                      Approve
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
         )}
       </div>
     </div>

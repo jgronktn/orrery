@@ -306,6 +306,14 @@ export function TypeGlyph({ type, size = 16 }: { type: string; size?: number }) 
           <path d="M2.5 5L8 7.5 13.5 5M8 7.5v6" />
         </svg>
       );
+    case "change":
+      // a list with one line rewritten
+      return (
+        <svg {...props}>
+          <path d="M2.5 4h8M2.5 7.5h5M2.5 11h3" />
+          <path d="M8 12.5l.4-2 4.2-4.2 1.6 1.6-4.2 4.2z" />
+        </svg>
+      );
     case "email":
       return (
         <svg {...props}>
@@ -573,7 +581,7 @@ function AssistantTurn({
           </button>
         )}
       </div>
-      <div className="max-w-[760px] text-[13.5px] leading-relaxed text-strong [&_a]:underline [&_h1]:mt-3 [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-paper [&_pre]:p-2">
+      <div className="max-w-[760px] text-[13.5px] leading-relaxed text-strong [&_a]:underline [&_h1]:mt-3 [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-paper [&_pre]:p-2 [&_table]:my-2 [&_td]:border-t [&_td]:border-line [&_td]:py-1 [&_td]:pr-4 [&_td]:align-top [&_th]:py-1 [&_th]:pr-4 [&_th]:text-left [&_th]:font-semibold">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
       </div>
     </div>
@@ -604,6 +612,8 @@ export function DetailPanel({
   // timeline entry of their own to change.
   const editable =
     canEdit && (node.id.startsWith("doc:") || node.id.startsWith("task:"));
+  // An approved change to the engineering records: history, for reading only.
+  const isChange = node.id.startsWith("change:");
   // Only action items / milestones / reminders can be completed.
   const completable = node.id.startsWith("task:") && isActionable(node.type);
   const done = node.status === "done";
@@ -699,7 +709,7 @@ export function DetailPanel({
           </Row>
         )}
 
-        <div>
+        {!isChange && <div>
           <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.12em] text-faint">
             Note / link
           </div>
@@ -722,12 +732,14 @@ export function DetailPanel({
           ) : (
             <p className="whitespace-pre-line break-words">{node.note || "None"}</p>
           )}
-        </div>
+        </div>}
         {!canEdit && (
           <p className="text-[12px] text-hint">
-            {node.id.startsWith("task:")
-              ? "Only an admin or the person who added this can change it."
-              : "Only an admin can change files."}
+            {isChange
+              ? "This change has been made. To change it again, ask the engineering agent."
+              : node.id.startsWith("task:")
+                ? "Only an admin or the person who added this can change it."
+                : "Only an admin can change files."}
           </p>
         )}
       </div>

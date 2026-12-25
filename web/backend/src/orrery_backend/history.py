@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from orrery_lib import filestore
+from orrery_lib.records.store import ENGINEERING
 
 from . import projectstore
 from .models import Catalog, Project, Shipment, Task, User
@@ -124,15 +125,20 @@ def _file_events(area_of: dict[str, str], report: _Report) -> None:
         return
     proc = subprocess.run(
         ["git", "-C", str(filestore.FILES_ROOT), "-c", "core.quotepath=off", "log", "-M",
-         "--name-status", f"-n{_MAX_COMMITS}", "--format=%x1e%aI%x1f%an",
+         "--name-status", f"-n{_MAX_COMMITS}", "--format=%x1e%aI%x1f%an%x1f%s%x1f%b%x1d",
          "--", *(f"{folder}/" for folder in area_of)],
         capture_output=True, text=True,
     )
     for commit in proc.stdout.split("\x1e")[1:]:
-        head, *lines = commit.strip().splitlines()
-        when, _, who = head.partition("\x1f")
+        head, _, files = commit.partition("\x1d")
+        when, who, subject, body = head.split("\x1f", 3)  # not stripped: \x1f counts as space
+        if subject.startswith("records: ") and body.strip() and ENGINEERING in area_of:
+            # A change to the engineering records says what it did better than its files do.
+            report.add(datetime.fromisoformat(when), area_of[ENGINEERING], who,
+                       f"changed the engineering records: {subject[9:]}", detail=_clip(body))
+            continue
         grouped: dict[tuple[str, str], list[str]] = {}
-        for line in lines:
+        for line in files.splitlines():
             if not line.strip():
                 continue
             action, *paths = line.split("\t")

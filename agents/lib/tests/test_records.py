@@ -11,6 +11,10 @@ from orrery_lib.records.find import find, words
 PART_COLS = store.REGISTERS["parts"][1]
 
 
+HANDLE_DRAWING = "01_parts/200_subassemblies/200-00001_handle/200-00001_X0_handle.pptx"
+HANDLE_LIST = (["1", "400-00001", "Handle housing", "1"], ["2", "500-00001", "Screw, flat head", "4"])
+
+
 def part(number, description="Thing", rev="X0", make_buy="Make", status="Prototype", **more):
     row = {c: "" for c in PART_COLS}
     return row | {"part_number": number, "description": description, "rev": rev,
@@ -21,6 +25,21 @@ def line(parent, item, child, qty="1", unit=""):
     return {"parent": parent, "item": item, "child": child, "qty": qty, "unit": unit, "notes": ""}
 
 
+def slide(rows, text="NOTE 1"):
+    cell = "<a:tc><a:txBody><a:p><a:r><a:t>{}</a:t></a:r></a:p></a:txBody></a:tc>".format
+    table = "".join("<a:tr>" + "".join(cell(c) for c in r) + "</a:tr>" for r in rows)
+    return ('<p:sld xmlns:p="p" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            f"<a:tbl>{table}</a:tbl><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:sld>")
+
+
+def draw(root, rel, *rows):
+    """A drawing file with a parts list: (item, part number, description, qty) rows."""
+    path = root / "engineering" / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("ppt/slides/slide1.xml", slide([["ITEM", "PART NUMBER", "DESCRIPTION", "QTY"], *rows]))
+
+
 @pytest.fixture
 def tree(tmp_path):
     """A small consistent store: one assembly of a printed part and a bought screw."""
@@ -29,15 +48,15 @@ def tree(tmp_path):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
 
-    put("01_parts/200_subassemblies/200-00001_probe/200-00001_X0_probe.pptx")
+    draw(tmp_path, HANDLE_DRAWING, *HANDLE_LIST)
     for ext, rev in (("3dm", "X1"), ("stp", "X1"), ("3mf", "X1.2")):
         put(f"01_parts/400_custom_parts/400-00001_housing/400-00001_{rev}_housing.{ext}")
     put("01_parts/500_purchased/500-00001_screw/500-00001_datasheet.pdf")
     rec = store.Records(
         root=tmp_path,
         parts=[
-            part("200-00001", "Probe subassembly", folder="01_parts/200_subassemblies/200-00001_probe/"),
-            part("400-00001", "Probe housing", "X1", print_iteration="X1.2", material_spec="PETG",
+            part("200-00001", "Handle subassembly", folder="01_parts/200_subassemblies/200-00001_handle/"),
+            part("400-00001", "Handle housing", "X1", print_iteration="X1.2", material_spec="PETG",
                  folder="01_parts/400_custom_parts/400-00001_housing"),
             part("500-00001", "Screw, flat head", "", "Buy", manufacturer="Acme", manufacturer_pn="A1",
                  material_spec="M3 Phillips, 20 mm long",
@@ -107,7 +126,7 @@ def test_cycles():
     ("400-00001_X0_housing-btm.3dm", "400-00001", "X0", None),
     ("400-00005-X0_button.3dm", "400-00005", "X0", None),
     ("100-000002_kit.3dm", "100-000002", None, None),
-    ("400-00007_probe-pin.png", "400-00007", None, None),
+    ("400-00007_handle-pin.png", "400-00007", None, None),
     ("300-00001_A_bom-x.csv", "300-00001", "A", None),
     ("800-00001_v1.4.2_firmware.bin", "800-00001", "v1.4.2", None),
     ("K75p32.pdf", None, None, None)])
@@ -122,9 +141,9 @@ def test_load_trims_and_reports_untidy_rows(tmp_path):
     d = tmp_path / store.INDEX_DIR
     d.mkdir(parents=True)
     (d / "REG-SYS-001_parts-master.csv").write_text(
-        ",".join(PART_COLS) + "\n200-00001,Probe ,X0,,Make,Prototype,,,,,\n,,,,,,,,,,\n")
+        ",".join(PART_COLS) + "\n200-00001,Handle ,X0,,Make,Prototype,,,,,\n,,,,,,,,,,\n")
     rec = store.load(tmp_path)
-    assert rec.parts[0]["description"] == "Probe" and len(rec.parts) == 1
+    assert rec.parts[0]["description"] == "Handle" and len(rec.parts) == 1
     assert rec.untidy == [("parts", 2), ("parts", 3)]
 
 
@@ -183,18 +202,11 @@ def test_components_on_boards(tree):
 # ── Drawings ────────────────────────────────────────────────────────
 
 
-def slide(rows, text="NOTE 1"):
-    cell = "<a:tc><a:txBody><a:p><a:r><a:t>{}</a:t></a:r></a:p></a:txBody></a:tc>".format
-    table = "".join("<a:tr>" + "".join(cell(c) for c in r) + "</a:tr>" for r in rows)
-    return ('<p:sld xmlns:p="p" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-            f"<a:tbl>{table}</a:tbl><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:sld>")
-
-
 def test_parts_list_from_a_drawing(tmp_path):
     path = tmp_path / "d.pptx"
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("ppt/slides/slide1.xml", slide(
-            [["ITEM", "PART NUMBER", "DESCRIPTION", "QTY"], ["1", "400-00001", "Probe housing", "1"],
+            [["ITEM", "PART NUMBER", "DESCRIPTION", "QTY"], ["1", "400-00001", "Handle housing", "1"],
              ["2", "500-00003", "Epoxy", "AR"]]))
         z.writestr("ppt/slides/slide2.xml", slide([["Tool", "P/N", "Qty"], ["T1", "900-00001", "1"]]))
     d = drawings.read(path)
@@ -234,7 +246,7 @@ FAULTS = {
                                      r.bom.append(line("200-00001", "3", "900-00001"))),
     ("B7", "info"): lambda r, put: r.parts.append(part("700-00001", "Label")),
     ("B9", "info"): lambda r, put: r.parts.append(part("300-00001", "PCBA, test fixture")),
-    ("F1", "error"): lambda r, put: _set(r, "200-00001", folder="parts/200-00001_probe"),
+    ("F1", "error"): lambda r, put: _set(r, "200-00001", folder="parts/200-00001_handle"),
     ("F2", "warning"): lambda r, put: put("01_parts/400_custom_parts/400-00001_housing/housing.stp"),
     ("F3", "warning"): lambda r, put: _set(r, "400-00001", rev="X0", print_iteration="X0.1"),
     ("F4", "warning"): lambda r, put: _set(r, "400-00001", print_iteration="X1.3"),
@@ -265,8 +277,10 @@ def test_one_supplier_needs_no_preference_but_two_do(tree):
 
 def test_audit_scope_and_history_about_another_part(tree):
     rec, _ = tree
-    rec.history.append({**rec.history[0], "part_number": "500-00001", "what_changed": "Probe housing renumbered"})
+    rec.history.append({**rec.history[0], "part_number": "500-00001", "what_changed": "Handle housing renumbered"})
     assert ("R5", "warning") in checks(rec, {"500-00001"})
+    rec.history[-1]["what_changed"] = "Added 400-00001 Handle housing (qty 1)"
+    assert ("R5", "warning") not in checks(rec)
     assert checks(rec, {"200-00001"}) == set()
 
 
@@ -274,3 +288,78 @@ def test_records_stay_out_of_the_search_index():
     assert store.is_record_file("engineering/00_index/REG-SYS-001_parts-master.csv")
     assert store.is_record_file("engineering/02_builds/builds.csv")
     assert not store.is_record_file("engineering/01_parts/500_purchased/500-00001_x/500-00001_datasheet.pdf")
+
+
+# ── Drawings against the BOM ────────────────────────────────────────
+
+
+def _redraw(rec, *rows, rel=HANDLE_DRAWING):
+    draw(rec.root, rel, *rows)
+    return drawings.compare(rec, "200-00001")
+
+
+def test_a_drawing_is_compared_with_the_bom(tree):
+    rec, _ = tree
+    housing, screw = HANDLE_LIST
+    assert drawings.compare(rec, "200-00001").differences == []
+    assert _redraw(rec, housing, [*screw[:3], "5"]).differences == [
+        "500-00001: quantity 5 on the drawing, 4 in the BOM"]
+    assert _redraw(rec, housing).differences == ["500-00001 is in the BOM but not on the drawing"]
+    assert _redraw(rec, housing, ["2", "500-00009", "Nut", "4"]).differences == [
+        "item 2 is 500-00009 on the drawing, 500-00001 in the BOM"]
+    assert _redraw(rec, housing, screw, ["3", "TBD", "Glue", "AR"]).unnumbered == ["'Glue' (item 3)"]
+    renamed = _redraw(rec, housing, ["2", "500-00001", "Screw", "4.0"])
+    assert not renamed.differences and len(renamed.renamed) == 1
+
+
+def test_audit_reports_drawings(tree):
+    rec, put = tree
+    _redraw(rec, HANDLE_LIST[0])
+    assert ("D3", "error") in checks(rec)
+    _set(rec, "200-00001", rev="X1")  # the drawing is behind: expected to differ, so only that is said
+    assert {c for c, _ in checks(rec)} == {"D2", "R6"}
+    put(HANDLE_DRAWING, "not a drawing")
+    _set(rec, "200-00001", rev="X0")
+    assert checks(rec) == {("D3", "warning")}
+    (rec.root / "engineering" / HANDLE_DRAWING).unlink()
+    assert checks(rec) == {("D1", "warning"), ("F4", "info")}
+
+
+def test_the_newest_copy_of_a_drawing_counts(tree):
+    import os
+    rec, _ = tree
+    assert _redraw(rec, HANDLE_LIST[0], rel=HANDLE_DRAWING.replace("_handle.pptx", "_handle-1.pptx"))
+    os.utime(rec.root / "engineering" / HANDLE_DRAWING, (1, 1))
+    assert drawings.compare(rec, "200-00001").differences
+
+
+# ── What nobody may change by hand ──────────────────────────────────
+
+
+@pytest.mark.parametrize("path,held", [
+    ("engineering/00_index/REG-SYS-001_parts-master.csv", True),
+    ("engineering/00_index", True), ("engineering/01_parts", True), ("engineering", True),
+    ("engineering/01_parts/300_pcba", True), ("engineering/00_index/exports/x.xlsx", True),
+    ("engineering/02_builds/B1/release-package/a.pdf", True),
+    ("engineering/00_index/old-workbook.xlsx", False),
+    ("engineering/01_parts/300_pcba/300-00001_main", False),
+    ("engineering/01_parts/300_pcba/300-00001_main/a.pdf", False),
+    ("engineering/specs", False), ("corporate/00_index", False)])
+def test_protected_paths(path, held):
+    assert bool(store.protected_reason(path)) is held
+
+
+def test_older_registers_without_the_checked_column_still_load(tmp_path):
+    d = tmp_path / store.INDEX_DIR
+    d.mkdir(parents=True)
+    old = [c for c in PART_COLS if c != "checked"]
+    (d / "REG-SYS-001_parts-master.csv").write_text(",".join(old) + "\n200-00001,Handle,X0,,Make,Prototype,,,,,\n")
+    assert store.load(tmp_path).parts[0]["checked"] == ""
+
+
+def test_next_revs():
+    assert [rules.next_rev(r) for r in ("", "X0", "X9", "A")] == ["X0", "X1", "X10", "B"]
+    with pytest.raises(ValueError):
+        rules.next_rev("Z")
+    assert rules.design_rev("X1.2") == "X1" and rules.design_rev("v1.4.2") == "v1.4.2"
+    assert rules.split_qty("300 mm") == ("300", "mm") and rules.split_qty("2 ea") == ("2", "")

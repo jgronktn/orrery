@@ -314,6 +314,17 @@ class ProposalRecord(Base):
         """Whose request this came from, for the admin deciding on it."""
         return self.user.display_name
 
+    @property
+    def change(self) -> dict | None:
+        """For a change to the engineering records: what it would do or, once made, did."""
+        return (self.result or {}).get("preview") or self.payload.get("preview")
+
+    @property
+    def findings(self) -> list[str]:
+        """What the check after a record change turned up, and anything left undone."""
+        result = self.result or {}
+        return [*result.get("notes", []), *result.get("findings", [])]
+
 
 # ── Cross-functional projects: agents engaged + per-member-per-agent perms ──
 

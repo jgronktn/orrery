@@ -313,16 +313,6 @@ export default function FunctionStream() {
       fail(e);
     }
   };
-  const resolve = async (id: string, okay: boolean) => {
-    try {
-      if (okay) await api.approveProposal(id);
-      else await api.rejectProposal(id);
-      loadApprovals();
-      loadTimeline();
-    } catch (e) {
-      fail(e);
-    }
-  };
   const onAsk = async (prompt: string) => {
     if (!fn?.agent) return;
     setPane("conversation");
@@ -555,8 +545,10 @@ export default function FunctionStream() {
                 funcOf={() => key}
                 showFunc={false}
                 scopeLabel={fn?.name ?? key}
-                onApprove={(id) => void resolve(id, true)}
-                onReject={(id) => void resolve(id, false)}
+                onDecided={() => {
+                  loadApprovals();
+                  refreshFiles(); // an approval can move files and make folders
+                }}
                 reminderSource={nodes}
                 onReminderSelect={(r) => setSelectedId(r.id)}
               />

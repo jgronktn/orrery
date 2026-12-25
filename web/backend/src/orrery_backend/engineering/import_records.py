@@ -2,18 +2,17 @@
 
     python -m orrery_backend.engineering.import_records            # show what it would do
     python -m orrery_backend.engineering.import_records --apply    # save the registers
+    ... --apply --replace                                          # over existing ones
 
 Reads the newest REG-SYS-001_parts-master*.xlsx in engineering/00_index/ (or
 --workbook), and the parts list in each assembly's drawing. Writes only the register
 files in engineering/00_index/, as one commit. The part folders are never touched.
-Safe to run again after the workbook changes: until the agent keeps the registers,
-the workbook is the master.
+Once saved, the registers are the master and the engineering agent keeps them: running
+this again would undo every change made since, so that takes --replace.
 """
 from __future__ import annotations
 
 import argparse
-import csv
-import io
 import re
 import sys
 import warnings
@@ -100,67 +99,45 @@ def _read_workbook(path: Path) -> dict[str, list[dict]]:
     return tables
 
 
-def _split_qty(text: str) -> tuple[str, str]:
-    """"300 mm" → ("300", "mm"); "AR" and "2" as they are."""
-    m = re.fullmatch(r"([\d.]+)\s*(mm|cm|m|in|ft|ml|g|oz)\.?", text.strip(), re.I)
-    return (m[1], m[2]) if m else (text.strip().upper() if text.strip().lower() == "ar" else text.strip(), "")
-
-
 def _shown(item: str, number: str, qty: str, name: str) -> str:
     return f"    {item or '-':>3}  {number}  {qty or 'no qty':<7} {name}"
-
-
-def _drawing_of(rec: Records, number: str) -> str | None:
-    """The part's current drawing: its highest rev outside archive/. A corrected drawing
-    uploaded under the same name is kept as a second copy, so the newest one wins."""
-    files = [f for f in rec.files(number) if f.ext == "pptx" and not f.archived and f.number == number]
-    newest = max(files, key=lambda f: (rules.rev_key(f.rev or "X0") or (0, 0),
-                                       (rec.root / f.path).stat().st_mtime), default=None)
-    return newest.path if newest else None
 
 
 def _add_boms(imp: Import) -> None:
     rec = imp.records
     for part in rec.parts:
         number = part["part_number"]
-        if not rules.has_bom(part) or (path := _drawing_of(rec, number)) is None:
+        if not rules.has_bom(part) or (drawing := rec.drawing_of(number)) is None:
             continue
-        source = path.rsplit("/", 1)[-1]
         try:
-            lists = drawings.parts_lists(drawings.read(rec.root / path))
+            drawn = drawings.drawn_bom(rec.root / drawing.path, number)
         except Exception as exc:  # noqa: BLE001 - report it and carry on with the rest
-            imp.problems.append(f"{number}: couldn't read the drawing {source} ({exc})")
+            imp.problems.append(f"{number}: couldn't read the drawing {drawing.name} ({exc})")
             continue
-        rows = [r for rows in lists if not drawings.is_tools_list(rows) for r in rows]
-        if not rows and part["make_buy"] == "Modify":
-            continue  # its one line, what it's made from, comes from the parts master
-        if not rows:
-            imp.problems.append(f"{number}: found no parts list in the drawing {source}")
+        if not drawn.found:
+            # A modified part's one line, what it's made from, comes from the parts master.
+            if part["make_buy"] != "Modify":
+                imp.problems.append(f"{number}: found no parts list in the drawing {drawing.name}")
             continue
-        shown, tools = [], 0
-        for r in rows:
-            child = rec.by_number.get(r.part_number)
-            where = f"{number}, drawing item {r.item or '?'}"
-            if not rules.is_part_number(r.part_number):
-                imp.problems.append(
-                    f"{where}: '{r.part_number or 'no number'}' ({r.description}) isn't a part number; left out")
-                continue
-            if rules.class_of(r.part_number) == "900" and rules.class_of(number) != "900":
-                tools += 1  # shown on the drawing, but never on a product BOM
-                continue
-            name, note = child["description"] if child else r.description, ""
+        for r in drawn.unnumbered:
+            imp.problems.append(f"{number}, drawing item {r.item or '?'}: '{r.part_number or 'no number'}' "
+                                f"({r.description}) isn't a part number; left out")
+        shown = []
+        for d in drawn.lines:
+            child = rec.by_number.get(d["child"])
+            name, note = child["description"] if child else d["description"], ""
             if child is None:
-                imp.problems.append(f"{where}: {r.part_number} ({r.description}) isn't in the parts master")
-            elif r.description and r.description.lower() != name.lower():
+                imp.problems.append(f"{number}, drawing item {d['item'] or '?'}: {d['child']} "
+                                    f"({d['description']}) isn't in the parts master")
+            elif d["description"] and d["description"].lower() != name.lower():
                 imp.renamed += 1
-                name += f"   <> drawing says '{r.description}'"
-                note = f"Drawing says '{r.description}'"  # kept, so the agent can raise it
-            qty, unit = _split_qty(r.qty)
-            rec.bom.append({"parent": number, "item": r.item, "child": r.part_number,
-                            "qty": qty, "unit": unit, "notes": note})
-            shown.append(_shown(r.item, r.part_number, f"{qty} {unit}".strip(), name))
-        imp.boms.append(f"  {number} {part['description']}: {len(shown)} line(s) from {source}"
-                        + (f"; {tools} tool(s) left out" if tools else ""))
+                name += f"   <> drawing says '{d['description']}'"
+                note = f"{store.DRAWING_SAYS} '{d['description']}'"  # kept, so the agent can raise it
+            rec.bom.append({"parent": number, "item": d["item"], "child": d["child"],
+                            "qty": d["qty"], "unit": d["unit"], "notes": note})
+            shown.append(_shown(d["item"], d["child"], f"{d['qty']} {d['unit']}".strip(), name))
+        imp.boms.append(f"  {number} {part['description']}: {len(shown)} line(s) from {drawing.name}"
+                        + (f"; {drawn.tools} tool(s) left out" if drawn.tools else ""))
         imp.boms += shown
 
 
@@ -184,29 +161,22 @@ def build(root: Path, workbook: Path) -> Import:
     return imp
 
 
-def _as_csv(columns: tuple[str, ...], rows: list[dict]) -> str:
-    out = io.StringIO()
-    writer = csv.DictWriter(out, columns, lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(rows)
-    return out.getvalue()
-
-
 def save(imp: Import) -> list[str]:
-    """Write the registers and commit them together. An existing document register is
+    """Write the registers and commit them together. Existing document registers are
     kept: the workbook has nothing to say about documents."""
     from ..commit_path import catalog_files
     from ..db import SessionLocal
 
     written: list[str] = []
-    for key, (filename, columns) in REGISTERS.items():
-        path = imp.records.root / INDEX_DIR / filename
-        if key == "documents" and path.exists():
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(_as_csv(columns, getattr(imp.records, key)), encoding="utf-8")
-        written.append(f"{INDEX_DIR}/{filename}")
-    filestore.git_commit(written, "records: import the registers from the parts master workbook")
+    with filestore.write_lock():
+        for register, (filename, _) in REGISTERS.items():
+            path = imp.records.root / INDEX_DIR / filename
+            if register.startswith("document") and path.exists():
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(store.as_csv(register, getattr(imp.records, register)), encoding="utf-8")
+            written.append(f"{INDEX_DIR}/{filename}")
+        filestore.git_commit(written, "records: import the registers from the parts master workbook")
     db = SessionLocal()
     try:
         catalog_files(db, written, function="engr", source="import")
@@ -242,9 +212,14 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Set up the part registers from the workbook and drawings.")
     ap.add_argument("--workbook", type=Path, help="default: the newest one in engineering/00_index/")
     ap.add_argument("--apply", action="store_true", help="save the registers (otherwise only report)")
+    ap.add_argument("--replace", action="store_true",
+                    help="save over registers that are already in use, losing every change made since")
     args = ap.parse_args()
 
     root = filestore.FILES_ROOT
+    if args.apply and store.exists(root) and not args.replace:
+        sys.exit("The registers are already in use, and the engineering agent keeps them now. Saving again "
+                 "would undo every change made since they were imported. Add --replace if you mean that.")
     workbook = args.workbook or max(
         (root / INDEX_DIR).glob(WORKBOOK), key=lambda p: p.stat().st_mtime, default=None
     )

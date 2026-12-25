@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from orrery_lib.records.changes import ChangePreview
 from orrery_lib.schema import Artifact, Proposal
 
 
@@ -364,9 +365,13 @@ class ProposalOut(BaseModel):
     status: str
     payload: dict
     result: dict | None = None
+    error: str | None = None
     project_id: uuid.UUID | None = None
     requested_by: str  # display name of the person the agent was working for
     created_at: datetime
+    decided_at: datetime | None = None
+    change: ChangePreview | None = None  # a change to the engineering records, row by row
+    findings: list[str] = []  # what checking the records afterwards turned up
 
 
 class HomeOut(BaseModel):
@@ -486,7 +491,16 @@ class PartOut(BaseModel):
     manufacturer_pn: str
     folder: str
     notes: str
+    checked: str  # the day a person last confirmed the record, or blank
     used_in: list[str]
+
+
+class AttentionOut(BaseModel):
+    """What the checks found about one part (blank: about the records as a whole)."""
+
+    part_number: str
+    description: str
+    points: list[str]
 
 
 class BoardUseOut(BaseModel):
@@ -564,3 +578,4 @@ class PartDetailOut(PartOut):
     sources: list[PartSourceOut]
     history: list[PartRevOut]
     files: list[PartFileOut]
+    open_points: list[str]

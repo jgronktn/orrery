@@ -14,7 +14,7 @@ from .approvals import router as approvals_router
 from .auth import router as auth_router
 from .config import settings
 from .db import SessionLocal, engine
-from .engineering import router as engineering_router
+from .engineering.parts import router as engineering_router
 from .files import router as files_router
 from .functions import provision_folders, provision_streams
 from .functions_api import home_router

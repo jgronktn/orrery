@@ -4,7 +4,7 @@ These are the tools the harness provides. Names and fields are the contract; imp
 
 Paths are relative to the document store, so they start with `engineering/`. Record tools never touch anything outside it.
 
-**What works today:** everything under "Reading". The tools under "Changing records" are not available yet. If asked for a change, work out exactly what it would be (rows, files, revs), say that you can't make it yet, and don't claim it was done.
+**What works today:** everything under "Reading" and "Changing records". What's under "Not available yet" comes later. If asked for one of those, say that you can't do it yet, and don't claim it was done.
 
 ## Reading (no approval)
 
@@ -17,28 +17,46 @@ Paths are relative to the document store, so they start with `engineering/`. Rec
 | `next_free` | part_class | the number the next issue would get (advisory) |
 | `read_table` | path, sheet? | rows of a csv or workbook sheet |
 | `read_drawing` | path | parts lists and text of a slide-file drawing |
+| `check_drawing` | part_number | how an assembly's current drawing differs from its BOM |
 | `audit` | part_numbers? | findings per `consistency-checks.md`; everything when no part numbers are given |
+| `review_list` | part_number? | what's still to go through: progress per product, or one product's assemblies in working order |
 | `read_skill_file` | path | a file of this skill |
 | `list_directory`, `search_files`, `read_file` | | the general file tools; `read_file` also returns PDF text |
 | `search_kb`, `get_status_and_history` | | rationale and history only, never a source of facts about a part |
 
 Coming with builds: `get_build`, `trace_unit`, `diff_builds`.
 
-## Changing records (proposal, then approval; not available yet)
+## Changing records (proposal, then approval)
 
-Each adds a step to this request's one proposal and returns the diff so far. Nothing is written until an admin approves it.
+They refuse until you've read `SKILL.md` in this reply. Each adds a step to this reply's one change and returns the whole change so far. Nothing is written until an admin approves it, so never say that it's done: say it's prepared and waiting for approval. `REFUSED` means the step was not added; the text says why.
 
-| Tool | Input | Effect on commit |
+| Tool | Input | Effect on approval |
 |---|---|---|
-| `issue_part_number` | class, description, make_buy, material_spec?, manufacturer?, manufacturer_pn?, short_name | Allocates the next number, adds the row, creates the folder |
-| `update_part` | part_number, fields | Edits non-identity fields |
-| `set_status` | part_number, status | Prototype, Released or Obsolete |
+| `issue_part_number` | part_class, description, make_buy, short_name?, material_spec?, manufacturer?, manufacturer_pn?, printed?, existing_folder? | Allocates the next number, adds the row, creates the folder. `existing_folder` registers a folder that has no row |
+| `update_part` | part_number, fields, correction? | Edits a part's row. Not the rev, status or number |
+| `bump_rev` | part_number, what_changed, why, kind: design or print, to_rev? | Next rev or print iteration, a rev history row. Old files go to `archive/` once their replacement is in the folder |
+| `set_status` | part_number, status, why? | Prototype, Released or Obsolete |
+| `change_bom` | parent, lines, remove, why, correction? | Changes to one assembly's BOM. The assembly gets one new rev, unless it's a correction or its first BOM. Call it twice in one change for corrections and design changes |
+| `set_source` | part_number, supplier, fields | Adds or edits a supplier, or corrects its name; works out the unit price |
+| `set_history` | part_number, to_rev, what_changed?, why?, on?, belongs_to? | Fills in or corrects a rev history row. No rev changes |
+| `mark_checked` | part_numbers | Records that a person confirmed these records today |
+| `issue_document_number` | doc_type, scope, title, location? | Allocates and registers a document |
+| `update_document` | number, rev?, what_changed?, status?, title?, location? | Edits the document register; a new rev adds a document history row |
+| `tidy_folder` | part_number, renames?, archive? | Renames files to the rules, archives superseded ones, creates a missing folder |
+| `replace_pending_change` | change_id, keep_steps? | Starts from a change that's still waiting, to add to it or correct it |
+| `drop_change` | | Discards this reply's steps |
+
+Numbers are allocated on approval. A change shows the next free number as provisional, and later steps in the same change can use it.
+
+One change per part at a time: while a change to a part is waiting for approval, a second one to the same part is refused. Add to the first with `replace_pending_change`.
+
+An approval is refused if the records it touches have moved on since it was prepared. Prepare it again from the records as they are.
+
+## Not available yet
+
+| Tool | Input | Effect on approval |
+|---|---|---|
 | `release_software` | part_number, version, binary_path, hash, what_changed | Sets the 800 or 900 software part's version, adds a rev history row, files the binary, hash and release notes, archives the previous release. Refuses if the hash does not match the binary |
-| `bump_rev` | part_number, kind: design or print, what_changed, why | Updates rev or print iteration, adds rev history row, archives superseded files, renames incoming files |
-| `set_bom_line` | parent, child, qty, unit?, item?, notes? | Adds or changes a line; bumps the parent's rev |
-| `remove_bom_line` | parent, child | Removes a line; bumps the parent's rev |
-| `set_source` | part_number, supplier, fields | Adds or edits a source row |
-| `issue_document_number` | type, scope, title, location | Allocates and registers a document |
 | `plan_build` | product, rev, qty_planned, purpose, run? | Allocates the build ID with status Planned, creates the folder and README |
 | `set_build_quantity` | build_id, qty_planned | Planned builds only; regenerates the build BOM and any roll-up that includes it |
 | `generate_build_bom` | build_id, spares_allowance | Writes `build-bom.csv` from the product BOM. Planned builds only. Keeps on_hand, unit_cost and supplier values already entered, matched by part number |
@@ -55,21 +73,17 @@ Each adds a step to this request's one proposal and returns the diff so far. Not
 | `edit_file` | path, edits | Edits a text file that is not a register and not frozen |
 | `update_drawing_text` | path, title_block?, parts_list?, tools?, notes? | Rewrites text in a drawing source; sets its review flag |
 | `move_file` | from, to | Rename or move, including into `archive/` |
-| `update_document` | number, rev?, status?, title?, location?, what_changed | Edits the document register and adds a document history row |
-
-Numbers are allocated on approval. A proposal shows the next free number as provisional, and later steps in the same proposal can use it.
 
 ## No approval needed
 
 Derived outputs only, because they can always be rebuilt from the record:
 
-- `regenerate_exports`: workbooks in `00_index/exports/`, BOM exports in assembly folders, indented BOMs, and workbook copies of build BOMs and roll-ups.
-- `export_pdf` (path): PDF beside a drawing or document source. Reports failure plainly.
-- Whitespace and blank-row clean-up in registers (check R8).
+- `00_index/exports/engineering-records.xlsx`: parts, suppliers, indented BOMs, histories and documents in one workbook, made again with every approved change. BOM exports in assembly folders come later.
+- Coming later: `export_pdf` (path), a PDF beside a drawing or document source.
 
 ## Refused by the harness
 
-Deleting anything; writing inside a closed build or any `release-package/`; editing native CAD, STEP, 3MF, board design or image files; overwriting an existing file with `create_file`; any path outside `engineering/`; uploading over, renaming or deleting a register by hand.
+Deleting anything; writing inside a closed build or any `release-package/`; editing native CAD, STEP, 3MF, board design or image files; overwriting an existing file with `create_file`; any path outside `engineering/`; uploading over, renaming, moving or deleting a register or an export by hand.
 
 ## Validation on approval
 
@@ -77,4 +91,4 @@ Number format and uniqueness; rev ordering; child exists and is not Obsolete; pa
 
 ## After every approval
 
-Orrery regenerates the exports and runs `audit` on the affected part numbers or build. Include its findings when you next report on them.
+Orrery remakes the workbook and runs `audit`. What it newly found is shown to the approver and given to you with the change's status; include it when you next report on those parts.

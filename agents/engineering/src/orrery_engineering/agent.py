@@ -28,10 +28,11 @@ from orrery_lib import NotConfiguredError, docstore, kb, pm
 from orrery_lib.filestore import FileStoreReader, build_engineering_reader
 from orrery_lib.gateway import build_model
 from orrery_lib.pm import BackendClient
+from orrery_lib.records.changes import ChangePreview
 from orrery_lib.schema import AgentScope
 
 from .config import ENGINEERING_CONFIG_PATH, load_instructions
-from . import records_tools, websearch
+from . import change_tools, records_tools, websearch
 
 
 @dataclass
@@ -57,6 +58,16 @@ class EngineeringDeps:
     # target_dir (the project folder they appear in)}. list_directory surfaces
     # them at their target folder even though they live in a function corpus.
     linked: list[dict] = field(default_factory=list)
+
+    # Changing the engineering records (change_tools.py). Like pending_saves, a
+    # proposal in the making, not a write: the run's one change, step by step.
+    can_change_records: bool = False  # only where a proposal can go somewhere (the backend)
+    skill_read: bool = False  # the change tools refuse until this run has read the rules
+    record_changes: list[dict] = field(default_factory=list)  # this conversation's earlier ones
+    record_steps: list[dict] = field(default_factory=list)
+    record_preview: ChangePreview | None = None
+    replaces: str | None = None  # the earlier change this one takes the place of
+    sent_back: bool = False  # an answer claimed a change that wasn't prepared, and was redone
 
 
 def build_agent() -> Agent[EngineeringDeps, str]:
@@ -269,8 +280,10 @@ def build_agent() -> Agent[EngineeringDeps, str]:
     # Shared project-management + research-log tools (active only inside a
     # project conversation, where deps.backend is set).
     pm.register(agent, default_log_section="Engineering")
-    # Parts, BOMs, where-used and audits over the engineering registers (read-only).
+    # Parts, BOMs, where-used and audits over the engineering registers (read-only),
+    # and preparing changes to them for approval.
     records_tools.register(agent)
+    change_tools.register(agent)
 
     return agent
 

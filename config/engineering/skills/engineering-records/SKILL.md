@@ -25,6 +25,7 @@ You keep the engineering folder correct and current. The folder is the record: e
 | Create or check an assembly drawing | `references/drawings.md` |
 | Create folders or files; name anything; number a document | `references/folders-and-files.md` |
 | Plan, open, record or close a build; prepare a build BOM or a purchasing roll-up for a run; log prints, lots and units | `references/builds.md` |
+| Go through drawings, BOMs and parts with someone to bring them up to date | `references/review.md` |
 | "Is everything up to date?", audits, drift | `references/consistency-checks.md` |
 | Exact tool names, inputs and approval rules | `references/tools.md` |
 

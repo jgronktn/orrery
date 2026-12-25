@@ -73,6 +73,7 @@ Two items that are not interchangeable never share a number. Two lengths or colo
 | manufacturer, manufacturer_pn | Identity of a bought part. A different manufacturer's item is a different part unless qualified as an alternate |
 | folder | Path of the part folder |
 | notes | Rationale and cautions. No supplier order numbers; those live in sources |
+| checked | The day a person last confirmed the row (and, for an assembly, its BOM). Set only by `mark_checked` |
 
 Never delete a row. Empty cells are empty, not a space.
 

@@ -13,9 +13,12 @@ still performs no write/fetch itself.
 """
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
+    RetryPromptPart,
     TextPart,
     UserPromptPart,
 )
@@ -33,7 +36,9 @@ import logfire
 from orrery_lib.context import with_project_context
 from orrery_lib.filestore import build_reader
 from orrery_lib.pm import BackendClient
+from orrery_lib.records import changes
 
+from . import change_tools
 from .agent import EngineeringDeps, _join_text, build_agent
 from .fetch import fetch_to_drafts
 
@@ -47,6 +52,14 @@ def _to_message_history(turns: list[ConversationTurn]):
         else:
             history.append(ModelResponse(parts=[TextPart(content=turn.content)]))
     return history
+
+
+def _after_correction(messages: list) -> list:
+    """Leaves out an answer that was sent back to be redone (change_tools)."""
+    for i in reversed(range(len(messages))):
+        if any(isinstance(p, RetryPromptPart) and p.tool_name is None for p in messages[i].parts):
+            return messages[i + 1:]
+    return messages
 
 
 async def run_once(req: AgentRequest) -> AgentResponse:
@@ -67,12 +80,13 @@ async def run_once(req: AgentRequest) -> AgentResponse:
         also_readable=req.scope.also_readable,
     )
     deps = EngineeringDeps(
-        files=reader, scope=req.scope, backend=backend, linked=linked
+        files=reader, scope=req.scope, backend=backend, linked=linked, can_change_records=True,
+        record_changes=(req.project_context or {}).get("record_changes") or [],
     )
     agent = build_agent()
     history = _to_message_history(req.conversation_history)
     activities = (req.project_context or {}).get("activities") or []
-    query = with_project_context(req.query, linked, activities)
+    query = change_tools.context(deps.record_changes) + with_project_context(req.query, linked, activities)
 
     # One span per agent run, carrying Orrery domain attributes; the PydanticAI
     # spans (loop, tokens, tool calls) nest underneath it.
@@ -85,7 +99,7 @@ async def run_once(req: AgentRequest) -> AgentResponse:
         result = await agent.run(
             query, deps=deps, message_history=history or None
         )
-        text = _join_text(result.new_messages()) or result.output
+        text = _join_text(_after_correction(result.new_messages())) or result.output
 
         proposals = [
             Proposal(
@@ -99,6 +113,13 @@ async def run_once(req: AgentRequest) -> AgentResponse:
             )
             for s in deps.pending_saves
         ]
+        if deps.record_steps and deps.record_preview:
+            change = changes.RecordChange(steps=deps.record_steps, prepared_on=date.today(),
+                                          preview=deps.record_preview, replaces=deps.replaces)
+            proposals.append(Proposal(
+                kind=changes.KIND, summary=deps.record_preview.summary,
+                risk=Risk(changes.risk_of(deps.record_steps)), payload=change.model_dump(mode="json"),
+            ))
         span.set_attribute("produced_proposal", bool(proposals))
         if proposals:
             span.set_attribute("proposal_risk", proposals[0].risk.value)

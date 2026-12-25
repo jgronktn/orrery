@@ -11,12 +11,20 @@ the backend is the only caller, only after routing.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 import httpx
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session as DbSession
 
+from orrery_lib.records.changes import KIND as RECORD_CHANGE
+from orrery_lib.records.changes import risk_of
+
+from . import commit_path, functions
 from .models import ProposalRecord
+
+_log = logging.getLogger("orrery.governance")
 
 _ORDER = {"low": 0, "medium": 1, "high": 2}
 
@@ -29,10 +37,12 @@ _RISK_FLOOR = {
 }
 
 
-def classify(kind: str, agent_risk: str, *, for_admin: bool) -> str:
+def classify(kind: str, agent_risk: str, *, for_admin: bool, payload: dict) -> str:
     """The final risk. `for_admin`: the agent was asked by an admin."""
     risk = agent_risk if agent_risk in _ORDER else "medium"
     floor = _RISK_FLOOR.get(kind, "low") if for_admin else "medium"
+    if kind == RECORD_CHANGE:  # always approved, an admin's own included
+        floor = risk_of(payload.get("steps") or [])
     return max(risk, floor, key=lambda r: _ORDER[r])
 
 
@@ -64,3 +74,20 @@ async def execute_proposal(
         proposal.status = "failed"
         proposal.error = str(exc)
     proposal.decided_at = datetime.now(timezone.utc)
+    if proposal.status == "executed":
+        await run_in_threadpool(_catalog_saved, db, proposal)
+
+
+def _catalog_saved(db: DbSession, proposal: ProposalRecord) -> None:
+    """List a file the agent saved, so it opens in the viewer and turns up in search."""
+    result = proposal.result or {}
+    path = result.get("path") or result.get("file_id")
+    function = functions.function_for_agent(proposal.agent_id)
+    if not path or not function or not path.startswith(f"{functions.FUNCTIONS[function].folder}/"):
+        return
+    db.commit()  # the outcome stands even if this fails
+    try:
+        commit_path.catalog_files(db, [path], function=function, source="agent")
+    except Exception:  # noqa: BLE001
+        _log.exception("couldn't catalog %s", path)
+        db.rollback()

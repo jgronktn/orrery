@@ -49,7 +49,7 @@ Severity: **error** blocks opening a build; **warning** is reported; **info** is
 | ID | Check | Severity | Fix |
 |---|---|---|---|
 | D1 | Every assembly has a drawing source and PDF | warning | Offer to create |
-| D2 | Title block part number and rev equal the register and the file name | error | Propose text fix |
+| D2 | The drawing is at the register's rev (today from its file name; the title block isn't checked yet). Behind means the new drawing is still to come | warning | Ask for the drawing |
 | D3 | Parts list rows equal the assembly's BOM rows: same items, part numbers, descriptions, quantities | error | Propose table fix; flag balloons for a person |
 | D4 | No class 900 item in the parts list; tools listed separately | warning | Propose |
 | D5 | Notes refer to item numbers that exist | warning | Propose |

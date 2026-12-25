@@ -26,6 +26,7 @@ from sqlalchemy import text as sqltext
 from sqlalchemy.orm import Session as DbSession
 
 from orrery_lib import docstore, filestore
+from orrery_lib.records.store import protected_reason
 
 from . import commit_path, functions, projectstore
 from .activities import index_task_kb, set_status, unindex_task_kb
@@ -410,6 +411,12 @@ def build_timeline(
     ]
     if can_see_function(user, ops_shipments.FUNCTION):
         nodes += ops_shipments.timeline_nodes(container, user, db)
+
+    # Engineering records: one marker per change, not one per register file it touched.
+    from .engineering import records  # local: it imports this module's siblings
+
+    nodes = [n for n in nodes if not protected_reason(n["id"].removeprefix("file:"))]
+    nodes += records.timeline_nodes(container, user, db)
 
     if facet:
         nodes = [n for n in nodes if n.get("facet") == facet]

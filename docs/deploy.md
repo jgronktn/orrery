@@ -151,6 +151,13 @@ docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml --profile build run --rm frontend-builder
 ```
 
+If `gateway/config.yaml` changed (a new model, for example), the gateway has to be
+restarted to read it:
+
+```bash
+docker compose -f docker-compose.prod.yml restart gateway
+```
+
 The images install their packages before copying in the code, so an ordinary update only
 copies code. A changed `pyproject.toml` reinstalls packages and takes much longer.
 
@@ -172,8 +179,11 @@ docker compose -f docker-compose.prod.yml exec backend python -m orrery_backend.
 docker compose -f docker-compose.prod.yml exec backend python -m orrery_backend.engineering.import_records --apply
 ```
 
-The first command changes nothing. Both are safe to run again after the workbook changes;
-the part folders are never touched.
+The first command changes nothing, and the part folders are never touched.
+
+Once saved, the registers are the master copy: they're changed by asking the engineering
+agent and approving what it prepares, and the workbook is no longer used. Importing again
+would undo every change made since, so it's refused unless you add `--replace`.
 
 ## Saved-fact labels
 
