@@ -148,15 +148,16 @@ def _add_boms(imp: Import) -> None:
             if rules.class_of(r.part_number) == "900" and rules.class_of(number) != "900":
                 tools += 1  # shown on the drawing, but never on a product BOM
                 continue
-            name = child["description"] if child else r.description
+            name, note = child["description"] if child else r.description, ""
             if child is None:
                 imp.problems.append(f"{where}: {r.part_number} ({r.description}) isn't in the parts master")
             elif r.description and r.description.lower() != name.lower():
                 imp.renamed += 1
                 name += f"   <> drawing says '{r.description}'"
+                note = f"Drawing says '{r.description}'"  # kept, so the agent can raise it
             qty, unit = _split_qty(r.qty)
             rec.bom.append({"parent": number, "item": r.item, "child": r.part_number,
-                            "qty": qty, "unit": unit, "notes": ""})
+                            "qty": qty, "unit": unit, "notes": note})
             shown.append(_shown(r.item, r.part_number, f"{qty} {unit}".strip(), name))
         imp.boms.append(f"  {number} {part['description']}: {len(shown)} line(s) from {source}"
                         + (f"; {tools} tool(s) left out" if tools else ""))

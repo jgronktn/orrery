@@ -43,6 +43,13 @@ def _readable_file(ctx: RunContext, path: str, suffixes: tuple[str, ...]) -> Pat
         return f"No file found at '{path}'."
 
 
+def _both_names(rec: Records, line: dict) -> str:
+    """A BOM line's note beside what the register says, so neither is taken as settled."""
+    child = rec.by_number.get(line["child"], {})
+    says = "; ".join(t for t in (child.get("description"), child.get("material_spec")) if t)
+    return f"{line['notes']}. Register says '{says}'"
+
+
 def register(agent: Agent) -> None:
     @agent.tool
     async def read_skill_file(ctx: RunContext, path: str = "SKILL.md") -> str:
@@ -113,7 +120,8 @@ def register(agent: Agent) -> None:
         """Everything recorded about one part: its register row, suppliers, rev
         history, where it's used, and the files in its folder (with the rev each
         file name carries). Compare the register's rev with the files' revs: when
-        they differ, report both."""
+        they differ, report both. `bom_notes` are notes on the BOM lines it's part of:
+        if a drawing seems to name another part, size or material, tell the user."""
         rec = _records(ctx)
         if isinstance(rec, str):
             return rec
@@ -131,6 +139,10 @@ def register(agent: Agent) -> None:
             **_drop_empty(part),
             "folder": rec.folders.get(n, "none on disk"),
             "used_in": sorted({line["parent"] for line in rec.used_in(n)}),
+            "bom_notes": [
+                f"BOM of {line['parent']}, line {line['child']}: {_both_names(rec, line)}"
+                for line in rec.bom if line["notes"] and n in (line["parent"], line["child"])
+            ],
             "sources": [_drop_empty(s) for s in rec.sources_of(n)],
             "rev_history": [_drop_empty(h) for h in rec.history_of(n)],
             "files": files,
@@ -140,7 +152,8 @@ def register(agent: Agent) -> None:
     async def get_bom(ctx: RunContext, part_number: str, indented: bool = False) -> list[dict] | str:
         """The BOM of an assembly: its direct children, or with `indented` the full
         tree with a `level` on each line. Quantities are per one parent; AR = as
-        required."""
+        required. A note "Drawing says '...'" means the drawing names that line
+        differently: if it could be another part or size, tell the user."""
         rec = _records(ctx)
         if isinstance(rec, str):
             return rec
@@ -148,6 +161,9 @@ def register(agent: Agent) -> None:
         if n not in rec.by_number:
             return f"{n} isn't in the register."
         lines = [line for line in rec.tree(n) if indented or line["level"] == 1]
+        for line in lines:
+            if line["notes"]:
+                line["notes"] = _both_names(rec, {"child": line["part_number"], "notes": line["notes"]})
         return [_drop_empty(line) for line in lines] or f"{n} has no BOM recorded."
 
     @agent.tool
