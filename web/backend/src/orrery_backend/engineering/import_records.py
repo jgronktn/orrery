@@ -54,7 +54,8 @@ _SHEETS: dict[str, tuple[str, dict[str, str]]] = {
 class Import:
     records: Records
     problems: list[str] = field(default_factory=list)  # needs a person
-    bom_from: list[str] = field(default_factory=list)  # where each BOM came from
+    boms: list[str] = field(default_factory=list)  # each BOM's source, then its lines
+    renamed: int = 0  # lines the drawing names differently from the parts master
 
 
 def _cell(value: object) -> str:
@@ -105,10 +106,17 @@ def _split_qty(text: str) -> tuple[str, str]:
     return (m[1], m[2]) if m else (text.strip().upper() if text.strip().lower() == "ar" else text.strip(), "")
 
 
+def _shown(item: str, number: str, qty: str, name: str) -> str:
+    return f"    {item or '-':>3}  {number}  {qty or 'no qty':<7} {name}"
+
+
 def _drawing_of(rec: Records, number: str) -> str | None:
-    """The part's current drawing: its highest rev outside archive/."""
+    """The part's current drawing: its highest rev outside archive/. A corrected drawing
+    uploaded under the same name is kept as a second copy, so the newest one wins."""
     files = [f for f in rec.files(number) if f.ext == "pptx" and not f.archived and f.number == number]
-    return max(files, key=lambda f: rules.rev_key(f.rev or "X0") or (0, 0)).path if files else None
+    newest = max(files, key=lambda f: (rules.rev_key(f.rev or "X0") or (0, 0),
+                                       (rec.root / f.path).stat().st_mtime), default=None)
+    return newest.path if newest else None
 
 
 def _add_boms(imp: Import) -> None:
@@ -117,19 +125,19 @@ def _add_boms(imp: Import) -> None:
         number = part["part_number"]
         if not rules.has_bom(part) or (path := _drawing_of(rec, number)) is None:
             continue
-        name = path.rsplit("/", 1)[-1]
+        source = path.rsplit("/", 1)[-1]
         try:
             lists = drawings.parts_lists(drawings.read(rec.root / path))
         except Exception as exc:  # noqa: BLE001 - report it and carry on with the rest
-            imp.problems.append(f"{number}: couldn't read the drawing {name} ({exc})")
+            imp.problems.append(f"{number}: couldn't read the drawing {source} ({exc})")
             continue
         rows = [r for rows in lists if not drawings.is_tools_list(rows) for r in rows]
         if not rows and part["make_buy"] == "Modify":
             continue  # its one line, what it's made from, comes from the parts master
         if not rows:
-            imp.problems.append(f"{number}: found no parts list in the drawing {name}")
+            imp.problems.append(f"{number}: found no parts list in the drawing {source}")
             continue
-        kept, tools = 0, 0
+        shown, tools = [], 0
         for r in rows:
             child = rec.by_number.get(r.part_number)
             where = f"{number}, drawing item {r.item or '?'}"
@@ -140,18 +148,19 @@ def _add_boms(imp: Import) -> None:
             if rules.class_of(r.part_number) == "900" and rules.class_of(number) != "900":
                 tools += 1  # shown on the drawing, but never on a product BOM
                 continue
+            name = child["description"] if child else r.description
             if child is None:
                 imp.problems.append(f"{where}: {r.part_number} ({r.description}) isn't in the parts master")
-            elif r.description and r.description.lower() != child["description"].lower():
-                imp.problems.append(
-                    f"{where}: {r.part_number} is '{r.description}' on the drawing, "
-                    f"'{child['description']}' in the parts master")
+            elif r.description and r.description.lower() != name.lower():
+                imp.renamed += 1
+                name += f"   <> drawing says '{r.description}'"
             qty, unit = _split_qty(r.qty)
             rec.bom.append({"parent": number, "item": r.item, "child": r.part_number,
                             "qty": qty, "unit": unit, "notes": ""})
-            kept += 1
-        imp.bom_from.append(f"{number} {part['description']}: {kept} line(s) from {name}"
-                            + (f"; {tools} tool(s) left out" if tools else ""))
+            shown.append(_shown(r.item, r.part_number, f"{qty} {unit}".strip(), name))
+        imp.boms.append(f"  {number} {part['description']}: {len(shown)} line(s) from {source}"
+                        + (f"; {tools} tool(s) left out" if tools else ""))
+        imp.boms += shown
 
 
 def _add_made_from(imp: Import) -> None:
@@ -164,7 +173,7 @@ def _add_made_from(imp: Import) -> None:
         if not any(line["child"] == stock for line in rec.lines_of(part["part_number"])):
             rec.bom.append({"parent": part["part_number"], "item": "", "child": stock,
                             "qty": "", "unit": "", "notes": "Made from"})
-            imp.bom_from.append(f"{part['part_number']} {part['description']}: made from {stock}")
+            imp.boms.append(f"  {part['part_number']} {part['description']}: made from {stock}")
 
 
 def build(root: Path, workbook: Path) -> Import:
@@ -208,14 +217,18 @@ def save(imp: Import) -> list[str]:
 def report(imp: Import, workbook: Path) -> str:
     rec = imp.records
     per_class = Counter(rules.class_of(p["part_number"]) for p in rec.parts)
+    problems = list(imp.problems)
+    if imp.renamed:
+        problems.append(f"{imp.renamed} BOM line(s) marked <> have another name on the drawing: "
+                        "check each is the same part")
     lines = [
         f"Workbook: {workbook.name}",
         f"Parts: {len(rec.parts)} (" + ", ".join(f"{c}: {n}" for c, n in sorted(per_class.items())) + ")",
         f"Sources: {len(rec.sources)}   Rev history rows: {len(rec.history)}   BOM lines: {len(rec.bom)}",
         "", "BOMs",
-        *(f"  {line}" for line in imp.bom_from or ["none found"]),
-        "", f"Needs your attention ({len(imp.problems)})",
-        *(f"  - {p}" for p in imp.problems or ["nothing"]),
+        *(imp.boms or ["  none found"]),
+        "", f"Needs your attention ({len(problems)})",
+        *(f"  - {p}" for p in problems or ["nothing"]),
     ]
     findings = audit(rec)
     for severity, title in (("error", "Errors"), ("warning", "Warnings"), ("info", "For information")):
