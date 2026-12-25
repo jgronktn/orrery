@@ -162,20 +162,21 @@ def build(root: Path, workbook: Path) -> Import:
 
 
 def save(imp: Import) -> list[str]:
-    """Write the registers and commit them together. Existing document registers are
-    kept: the workbook has nothing to say about documents."""
+    """Write the registers and commit them together. The workbook has nothing to say about
+    documents, so registers of those are kept, nor about builds, so theirs aren't touched."""
     from ..commit_path import catalog_files
     from ..db import SessionLocal
 
     written: list[str] = []
     with filestore.write_lock():
-        for register, (filename, _) in REGISTERS.items():
-            path = imp.records.root / INDEX_DIR / filename
-            if register.startswith("document") and path.exists():
+        for register in REGISTERS:
+            rel = store.register_path(register)
+            path = imp.records.root / rel
+            if not rel.startswith(f"{INDEX_DIR}/") or (register.startswith("document") and path.exists()):
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(store.as_csv(register, getattr(imp.records, register)), encoding="utf-8")
-            written.append(f"{INDEX_DIR}/{filename}")
+            written.append(rel)
         filestore.git_commit(written, "records: import the registers from the parts master workbook")
     db = SessionLocal()
     try:

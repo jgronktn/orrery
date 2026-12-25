@@ -1,16 +1,82 @@
 # Builds
 
-## A build
+Planning a build and buying for it work today. Opening a build, and everything after it, comes later: if asked, say that you can't do it yet.
 
-One build produces one top-level part number at one rev. Two variants in the same week are two builds. `builds.csv` holds one row per build: build_id, product, product_rev, qty_planned, qty_completed, opened, closed, status (Planned, Open, Closed), run, notes.
+## What a build is
 
-A build is Planned from the moment its ID is issued until its baseline is frozen. While Planned, its quantity, its build BOM and the revs it will use may still change. Opening it freezes them.
+One build makes one assembly, normally a finished product (100), in one quantity. Two variants in the same week are two builds. `builds.csv` holds one row per build: build_id, product, product_rev, qty_planned, spares, qty_completed, opened, closed, status (Planned, Open, Closed, Cancelled), run, purpose, folder, notes.
 
-Folder: `<build-id>_<product>_<rev>_<yyyy-mm>/`, e.g. `B-0003_100-00001_X0_2026-11/`.
+A build is Planned from the moment its ID is issued until it's opened. While Planned it has no product rev of its own: its files follow the current BOMs, and are made again whenever an approved change affects them. Opening it fixes the revs. A cancelled build keeps its ID, which is never used again.
 
 ```
-README.md            purpose, quantity, dates, outcome
-build-bom.csv        this build's BOM with quantities (see Build BOM)
+02_builds/
+  builds.csv, on-hand.csv, board-components.csv     the registers
+  <build-id>_<product>_<yyyy-mm>/                   e.g. B-0003_100-00001_2027-01
+    README.md            what it is, how many, spares, run
+    build-bom.csv        everything in it, multiplied out
+    shopping-list.xlsx   what to buy and make (only when it has no run)
+  runs/<yyyy-mm>_<short-name>/
+    README.md            the builds in it
+    shopping-list.xlsx   what to buy and make for all of them together
+```
+
+Orrery makes the files in these folders (and `purchasing.csv`, the same list for programs to read). Nobody edits them.
+
+## Planning a build
+
+1. **What-if first.** "What would 25 cost?" and "what would I need to buy?" are `shopping_list` with `what_if`. Nothing is saved and no approval is needed. To compare quantities, call it once for each.
+2. **Ask how many spares, every time.** Spares are extra parts bought in case some are lost or damaged. Ask before a what-if and before planning, unless they've said: "How many spares should I include: a percentage, a number of extra units, or none?" There is no default. They may want different spares for some parts (20 more screws, no extra boards).
+3. **`plan_build`** once they want it kept. If several builds are to be bought for together, give them the same run in one change. Don't ask about a purpose, month or notes they didn't mention.
+4. **Report** the build ID as provisional, what it comes to, and what's missing.
+
+`change_build` changes the quantity, the spares or the run of a Planned build, or cancels it.
+
+## Reading a shopping list
+
+- `needed` is the quantity in one finished unit, multiplied through every level, times the units. `with_spares` adds the spares. `to_get` takes off what's in stock.
+- `to_spend` is whole packs, at least the minimum order. `material_in_one_unit` is only the material that ends up in a unit, so the two never match. Say which you're giving.
+- Neither includes printing material, postage, tax or labour.
+- **When `missing_information` isn't empty, both totals are too low.** Say so beside the number, name the biggest gaps, and offer to record them: a supplier and price (`set_source`), a pack size with its unit ("100 ft"), or how much an "as required" line takes (`set_estimate`).
+- When a part has several suppliers and none is preferred, the cheapest is used. Say so if it matters.
+- A part in more than one build of a run appears once, added up.
+
+## Stock
+
+`on-hand.csv` holds one count per part, for all builds. Each build takes what it needs from it in build ID order, so two lists never count the same screws. A what-if comes after the planned builds.
+
+- Record counts with `set_on_hand`. For packs, look up the pack size and give the pieces; if a pack was opened, ask for the number of pieces.
+- "Arrived" or "received" adds to the count (`received`). "I have" or "there are" replaces it.
+- A finished subassembly can be counted too. Its parts are then not bought.
+- A part that was never counted is bought in full. Say so if the list looks too long because of that.
+- Counts don't go down by themselves when something is built. If an old count matters, ask for a new one.
+
+## Circuit boards
+
+Boards arrive from the board maker with their components on, so a board is one line with one price per board. Record that price with `set_source` on the bare-named PCBA that arrives, not on an assembly built from it.
+
+Sometimes components are bought ahead for a board and paid for separately. When someone says they bought components, record it with `buy_board_component` against the board they're for; ask which board if they don't say and more than one could be meant. Their cost is added to that board's, and the shopping list shows if there aren't enough of them for the boards to be ordered. After boards were made, `count_board_component` records what's left.
+
+## Product BOM and build BOM
+
+These are two different things. Never treat one as the other.
+
+| | Product BOM | Build BOM |
+|---|---|---|
+| What it is | The design: what one unit is made of | What one build needs |
+| Tied to | An assembly part number and rev | A build ID |
+| Quantities | Per parent, for one unit | Per finished unit, and times the units built |
+| Source | `bom-lines` in `00_index/` | Made by Orrery from the product BOM |
+| Changes | When the design changes; the assembly revs | By itself while the build is Planned; fixed when it opens |
+
+`build-bom.csv` columns: level, item, part_number, rev, description, make_buy, qty_per_unit, unit, total_needed, notes. Spares, stock and prices are on the shopping list, where a part used in several places is added up.
+
+# Later: opening, recording and closing
+
+Not available yet. This is how it will work.
+
+A build that has been opened also holds:
+
+```
 baseline.md          what this build is defined as
 release-package/     frozen copies as built
 as-built-log.csv     one row per unit
@@ -53,45 +119,6 @@ Never record a key, credential or secret. Record that provisioning happened and 
 ## "Is this build up to date?"
 
 For an open build, compare the baseline to the registers. A part that has revved since the baseline is not an error: report it and ask whether remaining units should move to the new rev (a deviation) or stay on the baseline.
-
-## Product BOM and build BOM
-
-These are two different things. Never treat one as the other.
-
-| | Product BOM | Build BOM |
-|---|---|---|
-| What it is | The design: what one unit is made of | The plan and record of what one build needs |
-| Tied to | An assembly part number and rev | A build ID |
-| Quantities | Per parent, for one unit | Per finished unit, times units built, plus spares |
-| Extra columns | None | On hand, to get, unit cost, line cost, supplier |
-| Source | `bom-lines` in `00_index/` | Generated from the product BOM |
-| Changes | When the design changes; the assembly revs | While the build is Planned; frozen when it opens |
-
-`build-bom.csv` columns: level, item, part_number, rev, description, make_buy, qty_per_unit, unit, total_needed, with_spares, on_hand, to_get, unit_cost, line_cost, supplier, notes.
-
-- `qty_per_unit` is the quantity in one finished unit, multiplied through every parent, not the per-parent quantity from the product BOM.
-- `total_needed` = qty_per_unit x units to build. `with_spares` = total_needed x (1 + spares allowance), rounded up. `to_get` = with_spares - on_hand, never below zero.
-- A row with quantity AR carries AR through and is left out of totals until a person enters an estimate.
-- Enter unit cost only on parts that are bought or made from stock, never on assemblies, or cost is counted twice.
-- The header of the file records build ID, product, rev, units to build and spares allowance.
-
-A person may keep a workbook copy (`build-bom.xlsx`) for working. The CSV is the record. When asked to prepare a build BOM, generate it from the product BOM with the tool; never copy quantities by hand.
-
-## Runs
-
-A run groups builds that are planned, purchased and built together, usually several products sharing parts. A run is not a build and has no build ID.
-
-```
-02_builds/runs/<yyyy-mm>_<short-name>/
-  README.md               the builds in the run, what they share, status checklist, dated decisions
-  purchasing-roll-up.csv  one row per part across every build in the run
-```
-
-Roll-up columns: part_number, description, make_buy, one qty_per_unit column per product in the run, total_needed, with_spares, on_hand, to_get, unit_cost, line_cost, supplier, notes. It has no hierarchy. A part used by more than one product appears once.
-
-The roll-up is derived: each quantity column must equal the sum of that part's `qty_per_unit` in that product's build BOM, and the units per product must equal `qty_planned` in `builds.csv`. When a build's quantity or BOM changes, regenerate the roll-up and say which totals moved.
-
-Each build row in `builds.csv` names its run. A build may belong to no run.
 
 ## Lots in detail
 

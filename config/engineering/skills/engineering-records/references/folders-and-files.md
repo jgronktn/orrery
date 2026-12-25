@@ -23,11 +23,13 @@ engineering/
     800_software/<pn>_<short-name>/
     900_fixtures/<pn>_<short-name>/
   02_builds/
-    LOG-SYS-001_print-log.csv
-    LOG-SYS-002_lots.csv
     builds.csv
-    runs/<yyyy-mm>_<short-name>/     README and purchasing roll-up for builds planned together
-    <build-id>_<product-pn>_<rev>_<yyyy-mm>/
+    on-hand.csv                      what's in stock, one count per part
+    board-components.csv             components bought ahead for our boards
+    LOG-SYS-001_print-log.csv        later
+    LOG-SYS-002_lots.csv             later
+    runs/<yyyy-mm>_<short-name>/     README and shopping list for builds bought for together
+    <build-id>_<product-pn>_<yyyy-mm>/
   03_docs/
     system/  <product>/  templates/
 ```

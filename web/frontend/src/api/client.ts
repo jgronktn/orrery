@@ -41,6 +41,7 @@ export type AccountUpdateIn = components["schemas"]["AccountUpdateIn"];
 export type PasswordLink = components["schemas"]["PasswordLinkOut"];
 export type Shipment = components["schemas"]["ShipmentOut"];
 export type ShipmentIn = components["schemas"]["ShipmentIn"];
+export type Sheet = components["schemas"]["SheetOut"];
 export type PartSearch = components["schemas"]["PartSearchOut"];
 export type PartDetail = components["schemas"]["PartDetailOut"];
 export type PartLine = components["schemas"]["PartLineOut"];
@@ -247,6 +248,8 @@ export const api = {
     request<{ text: string | null }>(
       `/api/files/text?path=${encodeURIComponent(path)}`,
     ),
+  fileSheets: (path: string) =>
+    request<Sheet[]>(`/api/files/sheets?path=${encodeURIComponent(path)}`),
   renameFile: (path: string, newName: string) =>
     request<FileOpResult>("/api/files/rename", {
       method: "POST",

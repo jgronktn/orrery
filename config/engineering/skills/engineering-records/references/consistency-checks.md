@@ -60,7 +60,7 @@ Severity: **error** blocks opening a build; **warning** is reported; **info** is
 
 | ID | Check | Severity | Fix |
 |---|---|---|---|
-| U1 | Every build folder has a `builds.csv` row and the required files; folder name agrees with the row | error | Propose |
+| U1 | Build IDs unique; every build's product is in the register; a planned one isn't Obsolete and has its folder. Every stock count and purchase names a part in the register | error or warning | Propose |
 | U2 | Baseline lists every part in the product's indented BOM as of opening | error | Report (frozen) |
 | U3 | Release package contains each file the baseline implies; firmware hash equals the baseline's | warning | Report (frozen) |
 | U8 | Firmware version in each unit row is a released version of the baseline's firmware part | warning | Report |
@@ -84,11 +84,8 @@ Group findings by severity, then by part number or build. For each, state what i
 
 | ID | Check | Severity | Fix |
 |---|---|---|---|
-| P1 | A Planned or Open build has a build BOM whose rows, revs and per-unit quantities follow from the product BOM at the build's product rev | error for Open, warning for Planned | Regenerate while Planned; report if Open |
+| P3 | Every planned build has a quantity | error | Ask |
+| P1 | An Open build's build BOM follows from the product BOM at the build's product rev. (A Planned build's is made by Orrery) | error | Report |
 | P2 | Build BOM arithmetic: total needed, with spares and to get follow from units and allowance; no unit cost on an assembly row | warning | Auto-fix arithmetic; propose removing the cost |
-| P3 | Units in the build BOM header equal `qty_planned` in `builds.csv` | error | Ask which is right |
-| P4 | Every build named in a run exists, and every build row naming that run is listed in the run README | warning | Propose |
-| P5 | Roll-up units per product equal `qty_planned`, and each quantity column equals that product's build BOM per-unit totals | error | Regenerate |
-| P6 | A roll-up row with to_get above zero and no preferred source | info | Report |
 | P7 | Strap table agrees between firmware README, PCBA pointer files and fixture pass criteria | warning | Report |
 | P8 | Two PCBAs sharing a bare PCB name the same bare PCB part and rev | warning | Report |

@@ -711,6 +711,43 @@ and costs less. Corporate and Operations stay on 4.6 until they're tested the sa
 Would reconsider when: approving every small change gets tedious (build logs in Stage 4
 are the likely case), or two people keep getting "the records have changed" refusals.
 
+## 2026-12-25 — Builds: planned in registers, bought from a list code works out
+
+Stage 3 of the engineering records: what a quantity takes and costs, planned builds, stock
+counts, and what to buy.
+
+**The model never does the arithmetic.** `orrery_lib/records/purchasing.py` multiplies the
+BOMs out, adds spares, takes off stock and rounds up to whole packs, in exact fractions.
+The agent, the approval card and the shopping list file all use that one answer. A total
+that leaves something out (no price, no BOM, no estimate for "as required") says so
+wherever it's shown.
+
+**A what-if is free; keeping something is a change.** "What would 25 cost?" saves nothing
+and needs no approval. Planning a build, counting stock or recording a purchase goes
+through the same approval as every other record change.
+
+**Planned builds follow the BOMs.** A build has no rev of its own until it's opened
+(Stage 4). Each approved change remakes the build files it affects, and the card says
+which totals move. Nobody edits those files.
+
+**Where this departs from the skill we started from:** stock is counted once per part, not
+per build, so two builds can't both claim the same screws; prices come from the supplier
+register, not from cells typed per build; the shopping list is per run, because that's
+how things are bought; and opening a build moves to Stage 4, because it needs current
+drawings and firmware versions.
+
+**Spares are always asked for.** There's no default allowance: the agent asks each time,
+and the tools refuse without an answer.
+
+**Boards arrive assembled,** so a board is one line with one price. Components bought
+ahead for one are recorded against that board and added to its cost.
+
+**The file viewer shows spreadsheets and CSVs as tables** (`sheets.py`), because these
+lists are read in Orrery as much as in Excel.
+
+Not tracked: what has been ordered but hasn't arrived. A part is on the list until it's
+counted in stock. Would reconsider if that leads to something being ordered twice.
+
 ## Where we left off (2026-06-26)
 
 **Orrery is live in production** (Droplet, host nginx + certbot,

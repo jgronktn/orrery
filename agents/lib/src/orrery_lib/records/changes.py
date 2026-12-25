@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -15,7 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from . import rules, store
+from . import purchasing, rules, store
 from .audit import register_errors
 from .store import DRAWING_SAYS, REGISTERS, Records
 
@@ -24,12 +25,16 @@ KIND = "record_change"  # the proposal kind
 REGISTER_NAMES = {
     "parts": "Parts master", "sources": "Suppliers", "history": "Rev history",
     "bom": "BOM", "documents": "Document register", "document_history": "Document history",
+    "builds": "Builds", "on_hand": "Stock counts", "components": "Bought for boards",
 }
+_APART = {REGISTER_NAMES[r] for r in ("builds", "on_hand", "components")}
+_log = logging.getLogger("orrery.records")
 
 
 # Which fields of an added row are worth repeating in text; its title has the rest.
 _TOLD = {"rev", "qty", "unit", "item", "to_rev", "what_changed", "why", "material_spec", "manufacturer",
-         "manufacturer_pn", "pack_price", "pack_qty", "location"}
+         "manufacturer_pn", "pack_price", "pack_qty", "location", "qty_planned", "spares", "run", "per_board",
+         "qty_bought", "paid", "estimate"}
 
 
 class ChangeRefused(ValueError):
@@ -75,8 +80,10 @@ class ChangePreview(BaseModel):
         return out + [f"{f.action.replace('_', ' ')} {f.path}" + (f" → {f.to}" if f.to else "") for f in self.files]
 
     def about(self) -> set[str]:
-        """The parts and documents whose rows it changes, leaving out new numbers."""
-        return {r.title.split(" ", 1)[0] for r in self.rows} - set(self.issued)
+        """The parts and documents whose rows it changes, leaving out new numbers. A
+        build, a stock count or a purchase for a board isn't a change to the part."""
+        found = {(r.title.split(" ", 1)[0], r.register_name) for r in self.rows}
+        return {f"{n} ({where.lower()})" if where in _APART else n for n, where in found if n not in self.issued}
 
 
 class RecordChange(BaseModel):
@@ -93,6 +100,8 @@ class Plan:
     preview: ChangePreview
     after: Records  # the registers as they would be
     changed: list[str]  # which registers have changes
+    issued_by: list[str | None] = field(default_factory=list)  # the number each step was given
+    real: dict[str, str] = field(default_factory=dict)  # number a step was shown → the one issued now
 
 
 @dataclass
@@ -214,12 +223,14 @@ def _use_real_numbers(value: Any, real: dict[str, str]) -> Any:
 
 def plan(rec: Records, steps: list[dict], today: date) -> Plan:
     """Apply the steps in order to a copy of `rec`. Raises ChangeRefused."""
+    from . import build_steps
     from .steps import OPS
 
-    d = Draft(rec, today)
+    d, ops = Draft(rec, today), OPS | build_steps.OPS
+    issued_by: list[str | None] = []
     for step in steps:
         args = _use_real_numbers({k: v for k, v in step.items() if k not in ("op", "issued")}, d.real)
-        op = OPS.get(step.get("op", ""))
+        op = ops.get(step.get("op", ""))
         if op is None:
             raise ChangeRefused(f"there's no '{step.get('op')}' step")
         try:
@@ -228,9 +239,19 @@ def plan(rec: Records, steps: list[dict], today: date) -> Plan:
             raise ChangeRefused(f"bad '{step['op']}' step: {exc}") from exc
         before = len(d.issued)
         op(d, **args)
-        if len(d.issued) > before:
+        issued_by.append(d.issued[-1] if len(d.issued) > before else None)
+        if issued_by[-1]:
             d.real[step.get("issued") or d.issued[-1]] = d.issued[-1]
-    return _finish(d)
+    p = _finish(d)
+    p.issued_by, p.real = issued_by, d.real
+    return p
+
+
+def with_numbers(steps: list[dict], p: Plan) -> list[dict]:
+    """The steps of a plan, naming the numbers it issued: each step that gets one says
+    which, and steps that refer to it by an older provisional number are brought along."""
+    return [{**_use_real_numbers(step, p.real), **({"issued": n} if n else {})}
+            for step, n in zip(steps, p.issued_by, strict=True)]
 
 
 # ── After the steps ─────────────────────────────────────────────────
@@ -349,6 +370,10 @@ def _title(d: Draft, register: str, row: dict) -> str:
         return f"{row['parent']} · {d.named(row['child'])}"
     if register in ("documents", "document_history"):
         return " ".join(x for x in (row["number"], row.get("title", "")) if x)
+    if register == "builds":
+        return f"{row['build_id']} · {d.named(row['product'])}"
+    if register == "components":
+        return f"{row['board']} · {row['component']}"
     name = d.named(row["part_number"])
     return f"{name} · {row['supplier']}" if register == "sources" else name
 
@@ -370,7 +395,7 @@ def _row_changes(d: Draft) -> tuple[list[RowChange], list[str]]:
             was = d.was(row)
             if was is None:
                 note(row, "added", {}, row)
-            elif was != row:
+            elif any(was.get(k, "") != row.get(k, "") for k in REGISTERS[register][1]):
                 note(row, "changed", was, row)
         kept = {id(was) for row in now if (was := d.was(row)) is not None}
         for row in before:
@@ -414,6 +439,14 @@ def _finish(d: Draft) -> Plan:
         if d.was(p) is None and p["make_buy"] == "Modify" and not d.lines(p["part_number"]):
             d.notice(f"{p['part_number']} is a modified part: say which part it's made from.")
 
+    if after.builds:
+        try:
+            for text in purchasing.moved(d.base, after):
+                d.notice(text)
+        except Exception:  # noqa: BLE001 - the lists follow from the records, not the other way round
+            _log.exception("couldn't work out the shopping lists")
+            d.notice("The shopping lists couldn't be worked out, so they aren't part of this change.")
+
     rows, changed = _row_changes(d)
     if not rows and not d.files:
         raise ChangeRefused("that's what the records already say, so there is nothing to change")
@@ -426,9 +459,12 @@ def _finish(d: Draft) -> Plan:
 
 def _comparable(p: ChangePreview) -> str:
     """The rows and files, with issued numbers made neutral: another approval may have
-    taken the provisional number since, which changes nothing about the request."""
+    taken the provisional number since, which changes nothing about the request. Nor
+    does another build having started the same run first."""
     neutral = {n: f"<new {i}>" for i, n in enumerate(p.issued)}
     body = p.model_dump(include={"rows", "files"})
+    body["files"] = [f for f in body["files"] if not (f["action"] == "create_folder"
+                                                      and f["path"].startswith(f"{store.RUNS_DIR}/"))]
     return json.dumps(_use_real_numbers(body, neutral), sort_keys=True)
 
 

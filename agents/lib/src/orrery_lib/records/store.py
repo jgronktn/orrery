@@ -17,6 +17,8 @@ from . import rules
 ENGINEERING = "engineering"
 INDEX_DIR = f"{ENGINEERING}/00_index"
 PARTS_DIR = f"{ENGINEERING}/01_parts"
+BUILDS_DIR = f"{ENGINEERING}/02_builds"
+RUNS_DIR = f"{BUILDS_DIR}/runs"
 
 # Register → (file name, columns).
 REGISTERS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -25,46 +27,74 @@ REGISTERS: dict[str, tuple[str, tuple[str, ...]]] = {
         "material_spec", "manufacturer", "manufacturer_pn", "folder", "notes", "checked")),
     "sources": ("REG-SYS-001_sources.csv", (
         "part_number", "supplier", "supplier_order_number", "link", "pack_price", "pack_qty",
-        "unit_price", "minimum_order", "lead_time", "preferred", "last_checked")),
+        "unit_price", "minimum_order", "lead_time", "preferred", "last_checked", "pack_unit")),
     "history": ("REG-SYS-001_rev-history.csv", (
         "date", "part_number", "from_rev", "to_rev", "what_changed", "why", "first_build_used")),
-    "bom": ("REG-SYS-001_bom-lines.csv", ("parent", "item", "child", "qty", "unit", "notes")),
+    "bom": ("REG-SYS-001_bom-lines.csv", ("parent", "item", "child", "qty", "unit", "notes", "estimate")),
     "documents": ("REG-SYS-002_document-register.csv", (
         "number", "title", "rev", "status", "location", "notes")),
     "document_history": ("REG-SYS-002_document-history.csv", (
         "date", "number", "from_rev", "to_rev", "what_changed", "why")),
+    "builds": ("builds.csv", (
+        "build_id", "product", "product_rev", "qty_planned", "spares", "qty_completed", "opened", "closed",
+        "status", "run", "purpose", "folder", "notes")),
+    "on_hand": ("on-hand.csv", ("part_number", "qty", "unit", "counted", "notes")),
+    "components": ("board-components.csv", (
+        "board", "component", "description", "supplier", "supplier_order_number", "per_board",
+        "qty_bought", "paid", "unit_cost", "qty_left", "bought", "notes")),
 }
+_IN_BUILDS = {"builds", "on_hand", "components"}
 # Added after the first registers were made; blank until something fills them.
-_LATER_COLUMNS = {"checked"}  # parts: the day a person last confirmed the record
+_LATER_COLUMNS = {
+    "checked",  # parts: the day a person last confirmed the record
+    "pack_unit",  # sources: what pack_qty is measured in, if not pieces
+    "estimate",  # bom: roughly how much an "as required" line takes, for purchasing
+}
 
 EXPORTS_DIR = f"{INDEX_DIR}/exports"
-_BUILDS_DIR = f"{ENGINEERING}/02_builds"
+# Made from the registers for every planned build and run; see build_files.py.
+BUILD_BOM, PURCHASING, SHOPPING_LIST, README = "build-bom.csv", "purchasing.csv", "shopping-list.xlsx", "README.md"
 
 # How the import marks a BOM line that the drawing names differently.
 DRAWING_SAYS = "Drawing says"
 
 
+def register_path(register: str) -> str:
+    """Where a register is, relative to the store root."""
+    return f"{BUILDS_DIR if register in _IN_BUILDS else INDEX_DIR}/{REGISTERS[register][0]}"
+
+
 def is_record_file(path: str) -> bool:
     """A register or build record (store-relative path). These are looked up, never
     put in the semantic search index, where an old number could pass for a fact."""
-    return path.startswith((f"{INDEX_DIR}/", f"{_BUILDS_DIR}/"))
+    return path.startswith((f"{INDEX_DIR}/", f"{BUILDS_DIR}/"))
 
 
 def protected_reason(path: str) -> str | None:
     """Why nobody may change this file or folder by hand (admins included), or None.
     For a folder: because of what it holds."""
     path = path.strip("/")
-    registers = {f"{INDEX_DIR}/{name}" for name, _ in REGISTERS.values()}
+    registers = {register_path(r) for r in REGISTERS}
     class_folders = {f"{PARTS_DIR}/{c.folder}" for c in rules.CLASSES.values()}
     if path in registers:
         return "The registers are changed by asking the engineering agent, not by hand."
     if path == EXPORTS_DIR or path.startswith(f"{EXPORTS_DIR}/"):
         return "The files in exports are made from the registers, so changes there would be lost."
-    if path.startswith(f"{_BUILDS_DIR}/") and "release-package" in path.split("/"):
-        return "A release package is frozen."
+    if path.startswith(f"{BUILDS_DIR}/"):
+        folder, _, name = path.rpartition("/")
+        if "release-package" in path.split("/"):
+            return "A release package is frozen."
+        if folder == RUNS_DIR or path == RUNS_DIR or _BUILD_FOLDER.fullmatch(path):
+            return "Builds and runs are changed or cancelled by asking the engineering agent, not by hand."
+        if name in (BUILD_BOM, PURCHASING, SHOPPING_LIST, README) and (
+                _BUILD_FOLDER.fullmatch(folder) or folder.startswith(f"{RUNS_DIR}/")):
+            return "Orrery makes this file from the registers, so changes there would be lost."
     if path in class_folders or any(held.startswith(f"{path}/") for held in (*registers, *class_folders)):
         return "That folder holds the engineering registers or part folders."
     return None
+
+
+_BUILD_FOLDER = re.compile(rf"{BUILDS_DIR}/(B-\d{{4,}})_[^/]+")
 
 
 class NoRegisters(RuntimeError):
@@ -117,6 +147,9 @@ class Records:
     bom: list[dict] = field(default_factory=list)
     documents: list[dict] = field(default_factory=list)
     document_history: list[dict] = field(default_factory=list)
+    builds: list[dict] = field(default_factory=list)
+    on_hand: list[dict] = field(default_factory=list)
+    components: list[dict] = field(default_factory=list)  # bought ahead for a board, by purchase
     # (register, line number) of cells with stray spaces or blank lines.
     untidy: list[tuple[str, int]] = field(default_factory=list)
 
@@ -140,6 +173,19 @@ class Records:
     def taken(self) -> set[str]:
         """Every part number in use, whether or not both sides know about it."""
         return set(self.by_number) | set(self.folders)
+
+    @property
+    def builds_taken(self) -> set[str]:
+        """Every build ID in use, in the register or as a folder."""
+        base = self.root / BUILDS_DIR
+        on_disk = (_BUILD_FOLDER.fullmatch(f"{BUILDS_DIR}/{p.name}") for p in (base.iterdir() if base.is_dir() else ()))
+        return {b["build_id"] for b in self.builds} | {m[1] for m in on_disk if m}
+
+    def build(self, build_id: str) -> dict | None:
+        return next((b for b in self.builds if b["build_id"] == build_id), None)
+
+    def stock_of(self, part_number: str) -> dict | None:
+        return next((s for s in self.on_hand if s["part_number"] == part_number), None)
 
     def files(self, part_number: str) -> list[PartFile]:
         folder = self.folders.get(part_number)
@@ -240,7 +286,7 @@ def as_csv(register: str, rows: list[dict]) -> str:
 
 
 def exists(root: Path | None = None) -> bool:
-    return ((root or filestore.FILES_ROOT) / INDEX_DIR / REGISTERS["parts"][0]).is_file()
+    return ((root or filestore.FILES_ROOT) / register_path("parts")).is_file()
 
 
 def load(root: Path | None = None) -> Records:
@@ -251,8 +297,8 @@ def load(root: Path | None = None) -> Records:
         raise NoRegisters
     tables: dict[str, list[dict]] = {}
     untidy: list[tuple[str, int]] = []
-    for key, (filename, columns) in REGISTERS.items():
-        path = root / INDEX_DIR / filename
+    for key, (_, columns) in REGISTERS.items():
+        path = root / register_path(key)
         tables[key], bad = _read(path, columns) if path.is_file() else ([], [])
         untidy += [(key, n) for n in bad]
     return Records(root=root, untidy=untidy, **tables)

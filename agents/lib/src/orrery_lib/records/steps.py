@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from . import rules, store
+from . import rules, store, units
 from .changes import ChangeRefused, Draft, FileChange, drawing_note
 from .store import PARTS_DIR
 
@@ -295,7 +295,7 @@ def set_bom_line(
         if row is not None:
             raise ChangeRefused(f"{cn} is already on the BOM of {pn}. Set its quantity and remove {old_n} instead")
         row = old
-        row |= {"child": cn, "notes": ""}
+        row |= {"child": cn, "notes": "", "estimate": ""}
     elif row is None:
         mine = d.lines(pn)
         used = [int(line["item"]) for line in mine if line["item"].isdigit()]
@@ -308,6 +308,8 @@ def set_bom_line(
             raise ChangeRefused(f"{cn} is measured in {other} on other BOMs, so say the unit ('ea' if you mean pieces)")
     if amount:
         row["qty"] = amount
+        if amount != "AR":
+            row["estimate"] = ""
     if its_unit or pieces or amount == "AR":  # otherwise the unit stays as it was
         row["unit"] = "" if amount == "AR" else its_unit
     if not row["qty"]:
@@ -372,7 +374,9 @@ def set_source(
         if pack_price is not None:
             row["pack_price"] = _price(pack_price, "pack_price")
         if pack_qty is not None:
-            row["pack_qty"] = _price(pack_qty, "pack_qty")
+            if not (pack := units.parse(_text(pack_qty))) or not pack[0]:
+                raise ChangeRefused(f"'{pack_qty}' isn't a pack size: give a number of pieces, or an amount like 100 ft")
+            row["pack_qty"], row["pack_unit"] = units.show(pack[0]), pack[1]
         row["pack_qty"] = row["pack_qty"] or "1"
         if row["pack_price"]:
             each = float(_price(row["pack_price"], "pack_price")) / float(_price(row["pack_qty"], "pack_qty"))

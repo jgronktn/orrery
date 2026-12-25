@@ -211,6 +211,14 @@ class FileOpResult(BaseModel):
     proposal_id: uuid.UUID | None = None
 
 
+class SheetOut(BaseModel):
+    """One sheet of a spreadsheet, or a CSV file, as text for the viewer."""
+
+    name: str  # blank for a CSV
+    rows: list[list[str]]  # all the same length
+    more: bool  # there are rows after these
+
+
 class FolderCreateIn(BaseModel):
     parent: str = ""  # folder path within the function ("" = function root)
     name: str = Field(min_length=1, max_length=120)
@@ -540,6 +548,7 @@ class PartLineOut(BaseModel):
     item: str
     qty: str
     unit: str
+    estimate: str  # roughly how much, when the quantity is "as required"
 
 
 class PartFileOut(BaseModel):
@@ -554,6 +563,7 @@ class PartSourceOut(BaseModel):
     link: str
     pack_price: str
     pack_qty: str
+    pack_unit: str  # blank for pieces
     unit_price: str
     minimum_order: str
     lead_time: str
@@ -570,6 +580,28 @@ class PartRevOut(BaseModel):
     first_build_used: str
 
 
+class PartStockOut(BaseModel):
+    """What we had of a part the last time someone counted."""
+
+    qty: str
+    unit: str
+    counted: str
+    notes: str
+
+
+class BoughtAheadOut(BaseModel):
+    """Components bought for a board separately from its assembled price."""
+
+    component: str
+    description: str
+    supplier: str
+    per_board: str
+    qty_bought: str
+    qty_left: str
+    unit_cost: str
+    bought: str
+
+
 class PartDetailOut(PartOut):
     class_name: str
     live_folder: str | None  # where it is on disk (store-relative)
@@ -579,3 +611,5 @@ class PartDetailOut(PartOut):
     history: list[PartRevOut]
     files: list[PartFileOut]
     open_points: list[str]
+    on_hand: PartStockOut | None  # none: never counted
+    bought_ahead: list[BoughtAheadOut]

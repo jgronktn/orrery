@@ -19,12 +19,14 @@ Paths are relative to the document store, so they start with `engineering/`. Rec
 | `read_drawing` | path | parts lists and text of a slide-file drawing |
 | `check_drawing` | part_number | how an assembly's current drawing differs from its BOM |
 | `audit` | part_numbers? | findings per `consistency-checks.md`; everything when no part numbers are given |
+| `get_builds` | name? | builds with their quantities, spares and run; a total for each shopping list; everything counted in stock |
+| `shopping_list` | name, or what_if: product, qty, spares, part_spares? | what a build or run takes, costs and still needs, and what information is missing. `what_if` saves nothing |
 | `review_list` | part_number? | what's still to go through: progress per product, or one product's assemblies in working order |
 | `read_skill_file` | path | a file of this skill |
 | `list_directory`, `search_files`, `read_file` | | the general file tools; `read_file` also returns PDF text |
 | `search_kb`, `get_status_and_history` | | rationale and history only, never a source of facts about a part |
 
-Coming with builds: `get_build`, `trace_unit`, `diff_builds`.
+Coming later: `trace_unit`, `diff_builds`.
 
 ## Changing records (proposal, then approval)
 
@@ -37,16 +39,22 @@ They refuse until you've read `SKILL.md` in this reply. Each adds a step to this
 | `bump_rev` | part_number, what_changed, why, kind: design or print, to_rev? | Next rev or print iteration, a rev history row. Old files go to `archive/` once their replacement is in the folder |
 | `set_status` | part_number, status, why? | Prototype, Released or Obsolete |
 | `change_bom` | parent, lines, remove, why, correction? | Changes to one assembly's BOM. The assembly gets one new rev, unless it's a correction or its first BOM. Call it twice in one change for corrections and design changes |
-| `set_source` | part_number, supplier, fields | Adds or edits a supplier, or corrects its name; works out the unit price |
+| `set_source` | part_number, supplier, fields | Adds or edits a supplier, or corrects its name; works out the unit price. A pack can be a length or volume ("100 ft") |
 | `set_history` | part_number, to_rev, what_changed?, why?, on?, belongs_to? | Fills in or corrects a rev history row. No rev changes |
 | `mark_checked` | part_numbers | Records that a person confirmed these records today |
 | `issue_document_number` | doc_type, scope, title, location? | Allocates and registers a document |
 | `update_document` | number, rev?, what_changed?, status?, title?, location? | Edits the document register; a new rev adds a document history row |
 | `tidy_folder` | part_number, renames?, archive? | Renames files to the rules, archives superseded ones, creates a missing folder |
+| `plan_build` | product, qty, spares, part_spares?, run?, month?, purpose? | Issues a build ID, with a folder and a shopping list. Always ask for the spares |
+| `change_build` | build_id, qty?, spares?, part_spares?, run?, leave_run?, cancel? | Changes or cancels a Planned build |
+| `set_on_hand` | counts: part_number, qty, received? | Records what's in stock |
+| `buy_board_component` | board, component, qty, paid?, supplier?, per_board?, bought? | Records components bought ahead for a board, and adds them to its cost |
+| `count_board_component` | board, component, left | Records how many of those are left |
+| `set_estimate` | parent, child, estimate | Roughly how much an "as required" line takes, for purchasing. No new rev |
 | `replace_pending_change` | change_id, keep_steps? | Starts from a change that's still waiting, to add to it or correct it |
 | `drop_change` | | Discards this reply's steps |
 
-Numbers are allocated on approval. A change shows the next free number as provisional, and later steps in the same change can use it.
+Numbers and build IDs are allocated on approval. A change shows the next free number as provisional, and later steps in the same change can use it.
 
 One change per part at a time: while a change to a part is waiting for approval, a second one to the same part is refused. Add to the first with `replace_pending_change`.
 
@@ -57,12 +65,6 @@ An approval is refused if the records it touches have moved on since it was prep
 | Tool | Input | Effect on approval |
 |---|---|---|
 | `release_software` | part_number, version, binary_path, hash, what_changed | Sets the 800 or 900 software part's version, adds a rev history row, files the binary, hash and release notes, archives the previous release. Refuses if the hash does not match the binary |
-| `plan_build` | product, rev, qty_planned, purpose, run? | Allocates the build ID with status Planned, creates the folder and README |
-| `set_build_quantity` | build_id, qty_planned | Planned builds only; regenerates the build BOM and any roll-up that includes it |
-| `generate_build_bom` | build_id, spares_allowance | Writes `build-bom.csv` from the product BOM. Planned builds only. Keeps on_hand, unit_cost and supplier values already entered, matched by part number |
-| `set_build_bom_values` | build_id, part_number, on_hand?, unit_cost?, supplier?, qty_per_unit_estimate? | Edits the person-entered columns of a build BOM row |
-| `create_run` | name, build_ids | Creates the run folder and README and sets the run on each build |
-| `generate_rollup` | run | Writes the purchasing roll-up from the run's build BOMs. Keeps on_hand, unit_cost and supplier values already entered |
 | `open_build` | build_id | Runs the opening checks, freezes build BOM, baseline and release package, sets status Open |
 | `log_print_job` | part_number, print_iteration, printer, filament, dried, qty, result | Allocates a job number; adds the row |
 | `log_lot` | part_number, rev, qty_started, qty_good, qty_scrapped, inputs, process_values, test_results | Allocates a lot number; adds the row |
@@ -78,7 +80,8 @@ An approval is refused if the records it touches have moved on since it was prep
 
 Derived outputs only, because they can always be rebuilt from the record:
 
-- `00_index/exports/engineering-records.xlsx`: parts, suppliers, indented BOMs, histories and documents in one workbook, made again with every approved change. BOM exports in assembly folders come later.
+- `00_index/exports/engineering-records.xlsx`: parts, suppliers, indented BOMs, histories, documents, builds and stock in one workbook, made again with every approved change. BOM exports in assembly folders come later.
+- The files in the folders of planned builds and runs, made again whenever an approved change affects them.
 - Coming later: `export_pdf` (path), a PDF beside a drawing or document source.
 
 ## Refused by the harness

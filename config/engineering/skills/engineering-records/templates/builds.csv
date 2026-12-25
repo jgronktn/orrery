@@ -1,1 +1,1 @@
-build_id,product,product_rev,qty_planned,qty_completed,opened,closed,status,run,notes
+build_id,product,product_rev,qty_planned,spares,qty_completed,opened,closed,status,run,purpose,folder,notes

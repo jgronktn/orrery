@@ -1,6 +1,6 @@
 ---
 name: engineering-records
-description: Manage hardware engineering records in the engineering/ folder - part numbers, revisions, product BOMs, build BOMs, assembly drawings, builds, runs, print and lot logs and document numbers. Use when asked to add or change a part, bump a rev, edit a BOM, plan, open or close a build, prepare a purchasing roll-up, log a print job, lot or built unit, create a drawing, template or record file, or audit that drawings, BOMs and build files agree.
+description: Manage hardware engineering records in the engineering/ folder - part numbers, revisions, product BOMs, build BOMs, assembly drawings, builds, runs, print and lot logs and document numbers. Use when asked to add or change a part, bump a rev, edit a BOM, plan, open or close a build, work out what a build costs and what to buy for it, record stock counts and purchases, log a print job, lot or built unit, create a drawing, template or record file, or audit that drawings, BOMs and build files agree.
 ---
 
 # Engineering records
@@ -24,7 +24,7 @@ You keep the engineering folder correct and current. The folder is the record: e
 | Add, remove or move a BOM line; add a variant, kit or carton | `references/bom-and-assemblies.md` |
 | Create or check an assembly drawing | `references/drawings.md` |
 | Create folders or files; name anything; number a document | `references/folders-and-files.md` |
-| Plan, open, record or close a build; prepare a build BOM or a purchasing roll-up for a run; log prints, lots and units | `references/builds.md` |
+| Plan, change or cancel a build; what a quantity would cost and what to buy; stock counts; components bought for a board; opening, recording and closing a build | `references/builds.md` |
 | Go through drawings, BOMs and parts with someone to bring them up to date | `references/review.md` |
 | "Is everything up to date?", audits, drift | `references/consistency-checks.md` |
 | Exact tool names, inputs and approval rules | `references/tools.md` |

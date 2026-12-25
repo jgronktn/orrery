@@ -1083,6 +1083,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/files/sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * File Sheets
+         * @description The rows of a spreadsheet or CSV for preview, read from the file as it is now.
+         *     Empty when there's nothing to show.
+         */
+        get: operations["file_sheets_api_files_sheets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/files/rename": {
         parameters: {
             query?: never;
@@ -1653,6 +1674,28 @@ export interface components {
             file: string;
         };
         /**
+         * BoughtAheadOut
+         * @description Components bought for a board separately from its assembled price.
+         */
+        BoughtAheadOut: {
+            /** Component */
+            component: string;
+            /** Description */
+            description: string;
+            /** Supplier */
+            supplier: string;
+            /** Per Board */
+            per_board: string;
+            /** Qty Bought */
+            qty_bought: string;
+            /** Qty Left */
+            qty_left: string;
+            /** Unit Cost */
+            unit_cost: string;
+            /** Bought */
+            bought: string;
+        };
+        /**
          * ChangePreview
          * @description What the person approving sees, and what they then get.
          */
@@ -1936,6 +1979,9 @@ export interface components {
             files: components["schemas"]["PartFileOut"][];
             /** Open Points */
             open_points: string[];
+            on_hand: components["schemas"]["PartStockOut"] | null;
+            /** Bought Ahead */
+            bought_ahead: components["schemas"]["BoughtAheadOut"][];
         };
         /** PartFileOut */
         PartFileOut: {
@@ -1960,6 +2006,8 @@ export interface components {
             qty: string;
             /** Unit */
             unit: string;
+            /** Estimate */
+            estimate: string;
         };
         /**
          * PartOut
@@ -2045,6 +2093,8 @@ export interface components {
             pack_price: string;
             /** Pack Qty */
             pack_qty: string;
+            /** Pack Unit */
+            pack_unit: string;
             /** Unit Price */
             unit_price: string;
             /** Minimum Order */
@@ -2055,6 +2105,20 @@ export interface components {
             preferred: string;
             /** Last Checked */
             last_checked: string;
+        };
+        /**
+         * PartStockOut
+         * @description What we had of a part the last time someone counted.
+         */
+        PartStockOut: {
+            /** Qty */
+            qty: string;
+            /** Unit */
+            unit: string;
+            /** Counted */
+            counted: string;
+            /** Notes */
+            notes: string;
         };
         /** PasswordLinkOut */
         PasswordLinkOut: {
@@ -2288,6 +2352,18 @@ export interface components {
             query: string;
             /** Project Id */
             project_id?: string | null;
+        };
+        /**
+         * SheetOut
+         * @description One sheet of a spreadsheet, or a CSV file, as text for the viewer.
+         */
+        SheetOut: {
+            /** Name */
+            name: string;
+            /** Rows */
+            rows: string[][];
+            /** More */
+            more: boolean;
         };
         /** ShipmentDocOut */
         ShipmentDocOut: {
@@ -4814,6 +4890,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_sheets_api_files_sheets_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetOut"][];
                 };
             };
             /** @description Validation Error */

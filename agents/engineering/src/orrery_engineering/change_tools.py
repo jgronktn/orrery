@@ -15,7 +15,7 @@ from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.tools import ToolDefinition
 
 from orrery_lib.records import store
-from orrery_lib.records.changes import ChangePreview, ChangeRefused, plan
+from orrery_lib.records.changes import ChangePreview, ChangeRefused, plan, with_numbers
 from orrery_lib.records.find import find
 
 from .records_tools import records_for
@@ -25,7 +25,8 @@ class BomLine(BaseModel):
     """One line to add or change. Leave out what stays as it is."""
 
     child: str = Field(description="part number on the line")
-    qty: str = Field("", description="how much one assembly takes: a number, or 'AR' (as required)")
+    qty: str = Field("", description="how much one assembly takes: a number, or 'AR' (as required; set_estimate then "
+                     "says roughly how much, for purchasing)")
     unit: str = Field("", description="'mm', 'm', 'g', 'mL'…, whenever it's measured, not counted (90 mm of wire)")
     item: str = Field("", description="balloon number on the drawing; a new line gets the next one")
     replaces: str = Field("", description="part number this one takes the place of; keeps its item and quantity")
@@ -37,16 +38,17 @@ class Rename(BaseModel):
     new_name: str = Field(description="<part number>_<rev>_<name>.<ext>")
 
 
-async def _ready(ctx: RunContext, tool: ToolDefinition) -> ToolDefinition | None:
+async def ready(ctx: RunContext, tool: ToolDefinition) -> ToolDefinition | None:
     """Offer these only where a change can go somewhere."""
     return tool if ctx.deps.can_change_records and store.ENGINEERING in ctx.deps.scope.folders else None
 
 
 _READ_FIRST = ("REFUSED: read the rules first. Call read_skill_file('SKILL.md') and the reference it gives for this "
                "task, then call this again. Nothing has been prepared yet.")
-_ABOUT_RECORDS = re.compile(r"\bBOM\b|\bapproval\b|\bchange\b|\bregister\b|\d{3}-\d{5}")
+_ABOUT_RECORDS = re.compile(r"\bBOM\b|\bapproval\b|\bchange\b|\bregister\b|\d{3}-\d{5}|\bB-\d{4}")
 _CLAIM = re.compile(
     r"\b(I've|I have|now|all)\s+(\w+\s+)?(prepared|staged|queued|submitted|amended|updated|added|replaced)\b"
+    r"|\b(I've|I have)\s+(\w+\s+)?(planned|recorded|cancelled|counted)\b"
     r"|\bprepared (the|a|an|and)\b|\bis (now )?(prepared|staged|queued|waiting for)\b", re.I)
 
 
@@ -56,8 +58,8 @@ def _waiting(ctx: RunContext) -> list[dict]:
             if c["status"] == "waiting for approval" and c["change_id"] != ctx.deps.replaces]
 
 
-def _stage(ctx: RunContext, *steps: dict) -> dict | str:
-    """Add steps to this run's change, all or none, and show the change so far."""
+def stage(ctx: RunContext, *steps: dict) -> dict | str:
+    """For every tool that prepares a change (build_tools.py too): add steps to this run's change, all or none, and show the change so far."""
     deps = ctx.deps
     if not deps.skill_read:
         return _READ_FIRST
@@ -79,10 +81,7 @@ def _stage(ctx: RunContext, *steps: dict) -> dict | str:
             return (f"REFUSED: {', '.join(sorted(both))} is already in change {c['change_id']} ({c['summary']}), still "
                     "waiting for approval. Call replace_pending_change with it first, then add this step, so one "
                     "approval covers both. This step was not added.")
-    for step in steps:
-        if step["op"].startswith("issue_"):
-            step["issued"] = p.preview.issued[-1]
-    deps.record_steps.extend(steps)
+    deps.record_steps = with_numbers([*deps.record_steps, *steps], p)
     deps.record_preview = p.preview
     return _shown(p.preview)
 
@@ -92,7 +91,7 @@ def _shown(p: ChangePreview) -> dict:
     return {k: v for k, v in out.items() if v}
 
 
-def _step(op: str, **args) -> dict:
+def step_of(op: str, **args) -> dict:
     """A step holding only what was given."""
     return {"op": op, **{k: v for k, v in args.items() if v not in (None, "", [])}}
 
@@ -113,7 +112,7 @@ def register(agent: Agent) -> None:
                 "result, repeat your answer as it was.")
         return answer
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def issue_part_number(
         ctx: RunContext, part_class: str, description: str, make_buy: Literal["Make", "Buy", "Modify"],
         short_name: str = "", material_spec: str = "", manufacturer: str = "", manufacturer_pn: str = "",
@@ -125,7 +124,7 @@ def register(agent: Agent) -> None:
         `existing_folder`: register a part folder that has no row, by its number.
         Later steps in this change can use the number it returns."""
         rec = records_for(ctx)
-        out = _stage(ctx, _step(
+        out = stage(ctx, step_of(
             "issue_part_number", part_class=part_class, description=description, make_buy=make_buy,
             short_name=short_name, material_spec=material_spec, manufacturer=manufacturer,
             manufacturer_pn=manufacturer_pn, printed=printed or None, notes=notes, existing_folder=existing_folder))
@@ -136,7 +135,7 @@ def register(agent: Agent) -> None:
                     f"{h.part['part_number']} {h.part['description']} {h.part['material_spec']}".strip() for h in alike]
         return out
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def update_part(
         ctx: RunContext, part_number: str, description: str | None = None,
         make_buy: Literal["Make", "Buy", "Modify"] | None = None, material_spec: str | None = None,
@@ -149,10 +148,10 @@ def register(agent: Agent) -> None:
         fields = {"description": description, "make_buy": make_buy, "material_spec": material_spec,
                   "manufacturer": manufacturer, "manufacturer_pn": manufacturer_pn,
                   "print_iteration": print_iteration, "notes": notes}
-        return _stage(ctx, {"op": "update_part", "part_number": part_number, "correction": correction,
+        return stage(ctx, {"op": "update_part", "part_number": part_number, "correction": correction,
                             **{k: v for k, v in fields.items() if v is not None}})
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def bump_rev(
         ctx: RunContext, part_number: str, what_changed: str, why: str = "",
         kind: Literal["design", "print"] = "design", to_rev: str = "",
@@ -164,19 +163,19 @@ def register(agent: Agent) -> None:
         print settings changed. `to_rev` only if the user says it's already further on
         than the next rev. Don't call this for an assembly whose BOM you're changing:
         change_bom does it. Also records a first rev (X0) for a part that has none."""
-        return _stage(ctx, _step("bump_rev", part_number=part_number, what_changed=what_changed, why=why,
+        return stage(ctx, step_of("bump_rev", part_number=part_number, what_changed=what_changed, why=why,
                                  kind=kind, to_rev=to_rev))
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def set_status(
         ctx: RunContext, part_number: str, status: Literal["Prototype", "Released", "Obsolete"], why: str = "",
     ) -> dict | str:
         """Change a part's status. Released means qualified for reuse, and moves a made
         part from X revs to A; a bought part (500) has no rev. Obsolete retires it: take
         it off every BOM first."""
-        return _stage(ctx, _step("set_status", part_number=part_number, status=status, why=why))
+        return stage(ctx, step_of("set_status", part_number=part_number, status=status, why=why))
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def change_bom(
         ctx: RunContext, parent: str, lines: list[BomLine] | None = None, remove: list[str] | None = None,
         why: str = "", correction: bool = False,
@@ -189,15 +188,15 @@ def register(agent: Agent) -> None:
         call this twice in the same change: once for the corrections, once for the rest.
         `why`: why the design changed, in the user's words, for the rev history. Leave it
         out if they didn't say, or when you're only adjusting a waiting change."""
-        steps = [_step("remove_bom_line", parent=parent, child=c, why=why, correction=correction or None)
+        steps = [step_of("remove_bom_line", parent=parent, child=c, why=why, correction=correction or None)
                  for c in remove or []]
         for line in lines or []:
-            step = _step("set_bom_line", parent=parent, why=why, correction=correction or None,
+            step = step_of("set_bom_line", parent=parent, why=why, correction=correction or None,
                          **line.model_dump(exclude={"notes"}))
             steps.append(step if line.notes is None else step | {"notes": line.notes})
-        return _stage(ctx, *steps) if steps else "Say which lines to add, change or remove."
+        return stage(ctx, *steps) if steps else "Say which lines to add, change or remove."
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def set_source(
         ctx: RunContext, part_number: str, supplier: str, supplier_order_number: str | None = None,
         link: str | None = None, pack_price: str | None = None, pack_qty: str | None = None,
@@ -206,15 +205,17 @@ def register(agent: Agent) -> None:
     ) -> dict | str:
         """Add or update one supplier of a part, giving only what changes. The unit price
         is worked out from the pack price and quantity. Only record a price the user or
-        a cited page gave you. `corrected_name`: the right spelling, when the register
+        a cited page gave you. `pack_qty`: pieces, or with a unit when it's sold by length,
+        volume or weight ("100 ft", "50 mL"). A board bought assembled: the price of one
+        board, pack_qty "1". `corrected_name`: the right spelling, when the register
         has the supplier's name wrong; `supplier` is then the name as it's recorded."""
-        return _stage(ctx, _step(
+        return stage(ctx, step_of(
             "set_source", part_number=part_number, supplier=supplier, supplier_order_number=supplier_order_number,
             link=link, pack_price=pack_price, pack_qty=pack_qty, minimum_order=minimum_order, lead_time=lead_time,
             corrected_name=corrected_name)
             | ({} if preferred is None else {"preferred": preferred}))
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def set_history(
         ctx: RunContext, part_number: str, to_rev: str, what_changed: str = "", why: str = "",
         from_rev: str = "", on: str = "", belongs_to: str = "",
@@ -222,17 +223,17 @@ def register(agent: Agent) -> None:
         """Fill in or correct a rev history row for a rev the part already has. Changes
         no rev. `on`: the date it happened (YYYY-MM-DD), if known. `belongs_to`: the row
         is about this other part; move it there."""
-        return _stage(ctx, _step("set_history", part_number=part_number, to_rev=to_rev, what_changed=what_changed,
+        return stage(ctx, step_of("set_history", part_number=part_number, to_rev=to_rev, what_changed=what_changed,
                                  why=why, from_rev=from_rev, on=on, belongs_to=belongs_to))
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def mark_checked(ctx: RunContext, part_numbers: list[str]) -> dict | str:
         """Record that the user confirmed these records are right today: the part's row
         and, for an assembly, its BOM. Only what they went through and confirmed. Clears
         the "Drawing says" notes on those BOMs."""
-        return _stage(ctx, {"op": "mark_checked", "part_numbers": part_numbers})
+        return stage(ctx, {"op": "mark_checked", "part_numbers": part_numbers})
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def issue_document_number(
         ctx: RunContext,
         doc_type: Literal["PRD", "SRS", "SPEC", "API", "EVTP", "SOW", "REG", "PROC", "LOG", "TMPL"],
@@ -242,31 +243,31 @@ def register(agent: Agent) -> None:
         written, find the file first and give its path; if you can't find it, ask, and
         don't register it. `scope`: SYS, or a short product code. `location`: its path in
         the engineering folder, or a link."""
-        return _stage(ctx, _step("issue_document_number", doc_type=doc_type, scope=scope, title=title,
+        return stage(ctx, step_of("issue_document_number", doc_type=doc_type, scope=scope, title=title,
                                  location=location, rev=rev, status=status, notes=notes))
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def update_document(
         ctx: RunContext, number: str, rev: str = "", what_changed: str = "", why: str = "", status: str = "",
         title: str = "", location: str = "", notes: str | None = None,
     ) -> dict | str:
         """Update a registered document's row. A new rev needs what changed, and adds a
         row to the document history. The document itself isn't touched."""
-        step = _step("update_document", number=number, rev=rev, what_changed=what_changed, why=why, status=status,
+        step = step_of("update_document", number=number, rev=rev, what_changed=what_changed, why=why, status=status,
                      title=title, location=location)
-        return _stage(ctx, step if notes is None else step | {"notes": notes})
+        return stage(ctx, step if notes is None else step | {"notes": notes})
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def tidy_folder(
         ctx: RunContext, part_number: str, renames: list[Rename] | None = None, archive: list[str] | None = None,
     ) -> dict | str:
         """Rename files in a part's folder to follow the naming rules, and move superseded
         ones to its archive/. With neither, creates the folder of a part that has none.
         Nothing is ever deleted."""
-        return _stage(ctx, _step("tidy_folder", part_number=part_number, archive=archive,
+        return stage(ctx, step_of("tidy_folder", part_number=part_number, archive=archive,
                                  renames=[r.model_dump() for r in renames or []]))
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def replace_pending_change(ctx: RunContext, change_id: str, keep_steps: bool = True) -> dict | str:
         """Start this change from one of this conversation's that is still waiting for
         approval, to add to it or correct it. The new one takes its place in the queue.
@@ -283,12 +284,12 @@ def register(agent: Agent) -> None:
         deps.replaces = old["change_id"]
         if not keep_steps:
             return "Starting again empty. Add the steps it should have."
-        out = _stage(ctx, *[dict(s) for s in old["steps"]])
+        out = stage(ctx, *[dict(s) for s in old["steps"]])
         if isinstance(out, str):
             out += f" Its steps were: {old['steps']}. Add again the ones that still apply."
         return out
 
-    @agent.tool(prepare=_ready)
+    @agent.tool(prepare=ready)
     async def drop_change(ctx: RunContext) -> str:
         """Discard every step added in this reply, so nothing is sent for approval."""
         deps = ctx.deps

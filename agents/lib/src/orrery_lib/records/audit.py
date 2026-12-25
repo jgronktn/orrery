@@ -33,7 +33,7 @@ class Finding:
 def audit(rec: Records, only: set[str] | None = None) -> list[Finding]:
     """Every finding, worst first. `only`: just those about these part numbers."""
     found = [*_registers(rec), *_sources(rec), *_boms(rec), *_folders(rec), *_drawings(rec),
-             *_documents(rec)]
+             *_documents(rec), *_builds(rec)]
     if only is not None:
         found = [f for f in found if only & set(f.parts)]
     return sorted(found, key=lambda f: (_ORDER[f.severity], f.check, f.parts))
@@ -42,7 +42,7 @@ def audit(rec: Records, only: set[str] | None = None) -> list[Finding]:
 def register_errors(rec: Records) -> list[str]:
     """What's outright wrong in the registers and BOMs themselves, whatever the
     folders hold. A change may not add to these."""
-    return [f.message for f in (*_registers(rec), *_sources(rec), *_boms(rec)) if f.severity == ERROR]
+    return [f.message for f in (*_registers(rec), *_sources(rec), *_boms(rec), *_builds(rec)) if f.severity == ERROR]
 
 
 def _registers(rec: Records) -> list[Finding]:
@@ -364,6 +364,32 @@ def _stray_files(rec: Records) -> list[Finding]:
             elif _BUSINESS_FILE.search(p.name):
                 out.append(Finding("F7", ERROR, "looks like a business document", paths=[rel],
                                    fix="A person should move it out"))
+    return out
+
+
+def _builds(rec: Records) -> list[Finding]:
+    out: list[Finding] = []
+    seen: set[str] = set()
+    for b in rec.builds:
+        name, n = b["build_id"], b["product"]
+        product = rec.by_number.get(n)
+        if name in seen:
+            out.append(Finding("U1", ERROR, f"{name} is in the build register more than once"))
+        seen.add(name)
+        if product is None:
+            out.append(Finding("U1", ERROR, f"{name} builds {n}, which isn't in the register", [n]))
+            continue
+        if b["status"] != "Planned":
+            continue
+        if not b["qty_planned"].isdigit():
+            out.append(Finding("P3", ERROR, f"{name} has no planned quantity", [n]))
+        if product["status"] == "Obsolete":
+            out.append(Finding("U1", WARNING, f"{name} is planned, but {n} is Obsolete", [n], fix="Cancel the build"))
+        if not (rec.root / "engineering" / b["folder"]).is_dir():
+            out.append(Finding("U1", WARNING, f"{name} has no folder", [n], [b["folder"]]))
+    for register, key, what in ((rec.on_hand, "part_number", "a stock count"), (rec.components, "board", "a purchase")):
+        out += [Finding("U1", WARNING, f"{what} names {r[key]}, which isn't in the register", [r[key]])
+                for r in register if r[key] not in rec.by_number]
     return out
 
 

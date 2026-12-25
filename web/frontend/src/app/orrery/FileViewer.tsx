@@ -2,15 +2,17 @@ import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { api } from "../../api/client";
+import { api, type Sheet } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { isAdmin } from "../../auth/roles";
 
 // Inline file viewer for Company Home: fills the center canvas (right of the
-// filesystem panel). Image/PDF embed raw bytes; text-ish files render the
-// catalog's extracted text (markdown/csv/plain). Warm-paper styled.
+// filesystem panel). Image/PDF embed raw bytes; spreadsheets and CSV show as
+// tables; other text-ish files render the catalog's extracted text.
 
 const IMG = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "ico"]);
+
+const SHEETS = new Set(["csv", "xlsx", "xlsm"]);
 
 const HDR_BTN =
   "rounded-lg border border-line-soft bg-white px-3 py-1 text-[12px] text-strong-alt hover:bg-rowhover";
@@ -43,7 +45,9 @@ export function FileViewer({
   const needsText = !isImg && !isPdf;
   const raw = api.fileRawUrl(file.path);
 
+  const isSheet = SHEETS.has(e);
   const [text, setText] = useState<string | null>(null);
+  const [sheets, setSheets] = useState<Sheet[]>([]);
   const [loading, setLoading] = useState(needsText);
   const [act, setAct] = useState<"idle" | "rename" | "move" | "delete">("idle");
   const [draft, setDraft] = useState(file.name);
@@ -77,15 +81,18 @@ export function FileViewer({
     if (!needsText) return;
     let live = true;
     setLoading(true);
-    api
-      .fileText(file.path)
-      .then((r) => live && setText(r.text))
-      .catch(() => live && setText(null))
+    setText(null);
+    setSheets([]);
+    (isSheet
+      ? api.fileSheets(file.path).then((r) => live && setSheets(r))
+      : api.fileText(file.path).then((r) => live && setText(r.text))
+    )
+      .catch(() => {}) // says there's no preview
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
-  }, [file.path, needsText]);
+  }, [file.path, needsText, isSheet]);
 
   let body: React.ReactNode;
   if (isImg) {
@@ -96,14 +103,14 @@ export function FileViewer({
     body = <iframe src={raw} title={file.name} className="h-full w-full" style={{ border: 0 }} />;
   } else if (loading) {
     body = <span className="text-[13px] text-hint">Loading…</span>;
+  } else if (sheets.length) {
+    body = <Sheets key={file.path} sheets={sheets} />;
   } else if (text == null) {
     body = (
       <span className="text-[13px] text-hint">
         No inline preview for this file type — download it instead.
       </span>
     );
-  } else if (e === "csv") {
-    body = <CsvTable text={text} />;
   } else if (e === "md" || e === "mdx") {
     body = (
       <div className="prose-orrery max-w-[760px] text-[14px] leading-relaxed text-strong [&_a]:text-strong [&_a]:underline [&_h1]:mt-3 [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_p]:my-1.5 [&_td]:border [&_td]:border-line [&_td]:px-2 [&_th]:border [&_th]:border-line [&_th]:px-2">
@@ -118,7 +125,7 @@ export function FileViewer({
     );
   }
 
-  const alignTop = needsText && !loading && text != null;
+  const alignTop = needsText && !loading && (text != null || sheets.length > 0);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-paper-alt">
@@ -218,26 +225,74 @@ export function FileViewer({
   );
 }
 
-function CsvTable({ text }: { text: string }) {
-  const rows = text
-    .split(/\r?\n/)
-    .filter((l) => l.length)
-    .slice(0, 200)
-    .map((l) => l.split(","));
+/** A spreadsheet or CSV as tables, one sheet at a time. A line with only its first
+ *  cell filled in is a heading or a note, so it runs across. */
+function Sheets({ sheets }: { sheets: Sheet[] }) {
+  const [shown, setShown] = useState(0);
+  const sheet = sheets[shown] ?? sheets[0];
+  if (!sheet) return null;
+  const width = sheet.rows[0]?.length ?? 0;
   return (
-    <table className="border-collapse text-[12px] text-strong">
-      <tbody>
-        {rows.map((cells, r) => (
-          <tr key={r}>
-            {cells.map((c, i) => (
-              <td key={i} className="border border-line px-2 py-1">
-                {c}
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="min-w-0">
+      {sheets.length > 1 && (
+        <div className="sticky left-0 mb-3 flex flex-wrap gap-1.5">
+          {sheets.map((s, i) => (
+            <button
+              key={s.name}
+              onClick={() => setShown(i)}
+              aria-pressed={i === shown}
+              className={`rounded-lg border px-2.5 py-1 text-[12px] ${
+                i === shown
+                  ? "border-ink bg-ink text-[#f6f4ef]"
+                  : "border-line-soft bg-white text-strong-alt hover:bg-rowhover"
+              }`}
+            >
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <table className="w-max border-collapse text-[12px] text-strong">
+        <tbody>
+          {sheet.rows.map((cells, r) =>
+            width > 1 && cells[0] && cells.every((c, i) => i === 0 || !c) ? (
+              <tr key={r}>
+                <td colSpan={width} className="border border-line px-2 py-1 text-muted">
+                  <span className="block max-w-[640px]">{cells[0]}</span>
+                </td>
+              </tr>
+            ) : (
+              <tr key={r}>
+                {cells.map((c, i) => (
+                  <td key={i} className="border border-line px-2 py-1 align-top">
+                    <span
+                      className={`block ${c.length < 20 ? "whitespace-nowrap" : "max-w-[300px] break-words"}`}
+                    >
+                      <Cell text={c} />
+                    </span>
+                  </td>
+                ))}
+              </tr>
+            ),
+          )}
+        </tbody>
+      </table>
+      {!sheet.rows.length && <p className="text-[13px] text-hint">This sheet is empty.</p>}
+      {sheet.more && (
+        <p className="mt-2 text-[12px] text-hint">
+          Only the first rows are shown. Download the file to see them all.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Cell({ text }: { text: string }) {
+  if (!/^https?:\/\/\S+$/.test(text)) return <>{text}</>;
+  return (
+    <a href={text} title={text} target="_blank" rel="noreferrer" className="underline">
+      {text.split("/")[2]}
+    </a>
   );
 }
 

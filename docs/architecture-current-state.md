@@ -63,7 +63,7 @@ flowchart TB
     home["/api/home — company dashboard: functions + union timeline + approvals + identity"]
     agents["/api/agents — registry, run (stateless), messages (persisted convo), proposal routing"]
     approvals["/api/approvals — list, approve (execute), reject"]
-    files["/api/files — raw, text, rename, move, delete (risk-routed)"]
+    files["/api/files — raw, text, sheets, rename, move, delete (risk-routed)"]
   end
   subgraph internal["Callback-token auth (X-Agent-Callback, 600s TTL)"]
     iagent["/internal/agent — tasks (CRUD), task docs, research-log read/append"]
@@ -220,11 +220,14 @@ Each agent is a FastAPI service exposing `GET /health`, `POST /run` (`AgentReque
 - Read-only: `search_files`, `list_directory`, `read_file` (Markdown/Word/ODT, PDF text via `pdfplumber`, plus parsed `.eml`; scanned/image-only PDFs degrade to a filename pointer), `search_docs` (Qdrant `documents`), `search_kb` (Qdrant `learnings`), `add_kb` (proposal-queue only), `web_search` (Exa). The file reader, `search_docs` and `search_kb` stay inside the `AgentScope` the backend sends with each run (`agent_scope.py`): the engineering corpus and the projects under Engineering.
 - Engineering records, read-only (`records_tools.py`, `orrery_lib/records/`): `find_parts`, `get_part`, `get_bom`, `where_used`, `next_free`, `audit`, `read_table`, `read_drawing`, and `read_skill_file` for the rules in `config/engineering/skills/engineering-records/`. They work only when the run's scope includes the `engineering` folder.
 - Engineering record changes, proposal-only (`change_tools.py`): `issue_part_number`, `update_part`, `bump_rev`, `set_status`, `change_bom`, `set_source`, `set_history`, `mark_checked`, `issue_document_number`, `update_document`, `tidy_folder`, plus `replace_pending_change` and `drop_change`. Each adds steps to the run's one change and returns the preview; `service.py` turns the steps into a single `record_change` proposal. They appear once the agent has read the skill in that run.
+- Builds and purchasing (`build_tools.py`): `get_builds` and `shopping_list` (also for a what-if) only read; `plan_build`, `change_build`, `set_on_hand`, `buy_board_component`, `count_board_component` and `set_estimate` add steps to the same one change.
 - Proposal-only writes: `request_spec_save` (stages a URL; no I/O) and draft creation. The agent never writes the file store directly during reasoning.
 - Status: `get_status_and_history` — open items plus who did what when, across everything in view (`history.py`).
 - Function- or project-scoped (via the `callback`): `list/create/update task`, `link_task_to_doc`, `read/append research-log` — all HTTP calls back into `/internal/agent/*`.
 
 **Engineering records.** CSV registers in `engineering/00_index/` (parts master, sources, rev history, BOM lines, documents) and the part folders in `engineering/01_parts/`. No database tables. `GET /api/engineering/parts` (`engineering/parts.py`) serves the Parts section of the Engineering page from the same `find` the agent uses. `python -m orrery_backend.engineering.import_records` builds the registers from the parts master workbook and the assembly drawings. Registers and build files are never embedded, so an outdated number can't surface as a fact.
+
+**Builds and purchasing.** Three more registers in `engineering/02_builds/`: `builds.csv`, `on-hand.csv` (one count per part) and `board-components.csv` (components bought separately for a board that arrives assembled). `purchasing.py` works out what the planned builds need, taking stock in build order so nothing is counted twice; `build_files.py` makes each build's and run's files (README, `build-bom.csv`, `purchasing.csv`, `shopping-list.xlsx`) in the same commit as the change that affects them.
 
 **Changing the records.** A `record_change` always queues, and only an admin can approve it. Approval calls `engineering/records.py`, the only writer of the registers after import: under `filestore.write_lock()` it plans the steps again on the current files (`orrery_lib/records/changes.py`), refuses if the rows have changed since the preview, writes everything in one commit or restores everything, updates the catalog, regenerates `00_index/exports/engineering-records.xlsx` and runs the audit. The result (numbers issued, findings, or the reason it failed) is stored on the proposal and shown by `ApprovalList.tsx`. The registers, exports and part-class folders can't be changed from the file screens. `GET /api/engineering/parts/attention` lists parts that are missing something or out of step with their folder. Each approved change is one timeline marker and one line in `get_status_and_history`.
 

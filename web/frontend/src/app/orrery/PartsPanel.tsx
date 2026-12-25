@@ -365,6 +365,18 @@ function PartView({
             />
             <Field name="Folder" value={part.live_folder ?? part.folder} />
             <Field name="Notes" value={part.notes} />
+            {part.on_hand && (
+              <Field
+                name="In stock"
+                value={[
+                  `${part.on_hand.qty} ${part.on_hand.unit}`.trim(),
+                  `counted ${part.on_hand.counted}`,
+                  part.on_hand.notes,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              />
+            )}
             <Field name="Last checked" value={part.checked || "Not yet"} />
           </dl>
 
@@ -411,10 +423,29 @@ function PartView({
                     <span className="font-mono text-[11.5px]"> {s.supplier_order_number}</span>
                   )}
                   <span className="text-muted">
-                    {s.unit_price && ` · ${s.unit_price} each`}
-                    {s.pack_price && s.pack_qty && ` (${s.pack_price} for ${s.pack_qty})`}
+                    {s.unit_price && ` · $${s.unit_price} ${s.pack_unit ? "per " + s.pack_unit : "each"}`}
+                    {s.pack_price &&
+                      s.pack_qty &&
+                      ` ($${s.pack_price} for ${[s.pack_qty, s.pack_unit].filter(Boolean).join(" ")})`}
                     {s.preferred.toLowerCase() === "yes" && " · preferred"}
                     {s.last_checked && ` · checked ${s.last_checked}`}
+                  </span>
+                </p>
+              ))}
+            </Block>
+          )}
+
+          {!!part.bought_ahead.length && (
+            <Block title="Components bought ahead">
+              {part.bought_ahead.map((c, i) => (
+                <p key={i} className="py-1 text-[12.5px] text-strong">
+                  {c.component}
+                  <span className="text-muted">
+                    {c.description && ` · ${c.description}`}
+                    {` · ${c.qty_left} left of ${c.qty_bought} · ${c.per_board} per board`}
+                    {c.unit_cost && ` · $${c.unit_cost} each`}
+                    {c.supplier && ` · ${c.supplier}`}
+                    {` · bought ${c.bought}`}
                   </span>
                 </p>
               ))}
@@ -524,7 +555,7 @@ function Line({
       <span className="min-w-0 flex-1 truncate">{line.description || "Not in the register"}</span>
       <span className="shrink-0 font-mono text-[11.5px] text-muted">
         {line.qty === "AR"
-          ? "as required"
+          ? "as required" + (line.estimate && `, about ${line.estimate}`)
           : line.qty && `× ${[line.qty, line.unit].filter(Boolean).join(" ")}`}
       </span>
     </button>

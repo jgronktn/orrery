@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from orrery_lib import filestore
-from orrery_lib.records import changes, store
+from orrery_lib.records import build_files, changes, store
 from orrery_lib.records.audit import ERROR, WARNING, audit
 from orrery_lib.records.changes import ChangeRefused, Plan, RecordChange
 from orrery_lib.records.exports import WORKBOOK, workbook
@@ -89,8 +89,8 @@ def _git(*args: str) -> str:
 def _write(
     plan: Plan, message: str, author: User, notes: list[str],
 ) -> tuple[list[str], list[tuple[str, str]]]:
-    """Folders, files, registers and the Excel copy, in one commit. Returns the record
-    files written and the files moved (from, to)."""
+    """Folders, files, registers, and what's made from them (build files, the Excel
+    copy), in one commit. Returns the record files written and the files moved (from, to)."""
     root = plan.after.root
     undo: list[Callable[[], object]] = []
     written: list[str] = []
@@ -99,7 +99,8 @@ def _write(
 
     def make_folder(path: Path) -> None:
         if not path.is_dir():
-            path.mkdir(parents=True)
+            make_folder(path.parent)
+            path.mkdir()
             undo.append(path.rmdir)
 
     def put(rel: str, data: bytes) -> None:
@@ -127,17 +128,22 @@ def _write(
             moved.append((f.path, f.to))
             paths.append(f.to)
         for register in plan.changed:
-            rel = f"{store.INDEX_DIR}/{store.REGISTERS[register][0]}"
+            rel = store.register_path(register)
             put(rel, store.as_csv(register, getattr(plan.after, register)).encode())
             written.append(rel)
-        try:
-            copy = workbook(plan.after, date.today())
-        except Exception:  # noqa: BLE001 - a copy for people; the registers don't need it
-            _log.exception("couldn't make the Excel copy")
-            notes.append("The Excel copy of the registers couldn't be made this time.")
-        else:
-            put(WORKBOOK, copy)
-            written.append(WORKBOOK)
+        for what, make in (
+            ("Excel copy of the registers", lambda: [(WORKBOOK, workbook(plan.after, date.today()))]),
+            ("build files and shopping lists", lambda: list(build_files.outdated(plan.after, date.today()))),
+        ):
+            try:
+                made = make()
+            except Exception:  # noqa: BLE001 - for people to read; the registers don't need them
+                _log.exception("couldn't make the %s", what)
+                notes.append(f"The {what} couldn't be made this time.")
+                continue
+            for rel, data in made:
+                put(rel, data)
+                written.append(rel)
         if moved:  # git refuses to stage the removal of a file it never tracked
             paths += [p for p in _git("ls-files", "--", *(old for old, _ in moved)).splitlines() if p]
         filestore.git_commit(paths, message, author_name=author.display_name, author_email=author.email)

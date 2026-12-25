@@ -89,7 +89,7 @@ def design_rev(rev: str) -> str:
 def split_qty(text: str) -> tuple[str, str]:
     """"300 mm" → ("300", "mm"); "AR" and "2" have no unit."""
     text = text.strip()
-    m = re.fullmatch(r"([\d.]+)\s*(mm|cm|m|in|ft|ml|g|oz|ea)\.?", text, re.I)
+    m = re.fullmatch(r"([\d.]+)\s*(mm|cm|m|in|ft|ml|l|g|kg|oz|lb|ea)\.?", text, re.I)
     if m:
         return m[1], "" if m[2].lower() == "ea" else m[2]
     return ("AR" if text.upper() == "AR" else text), ""

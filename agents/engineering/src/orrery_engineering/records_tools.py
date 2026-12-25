@@ -146,6 +146,8 @@ def register(agent: Agent) -> None:
                 for line in rec.bom if line["notes"] and n in (line["parent"], line["child"])
             ],
             "sources": [_drop_empty(s) for s in rec.sources_of(n)],
+            "on_hand": _drop_empty(rec.stock_of(n) or {}) or "never counted",
+            "bought_ahead_for_this_board": [_drop_empty(c) for c in rec.components if c["board"] == n],
             "rev_history": [_drop_empty(h) for h in rec.history_of(n)],
             "files": files,
         }
@@ -207,7 +209,7 @@ def register(agent: Agent) -> None:
         """Check that the registers, BOMs and part folders agree. Give part numbers to
         check just those, or none to check everything. Findings are worst first; the
         check IDs are explained in the skill's references/consistency-checks.md.
-        Builds aren't checked yet. Summarize for the reader; don't recite a long list."""
+        Summarize for the reader; don't recite a long list."""
         rec = records_for(ctx)
         if isinstance(rec, str):
             return rec

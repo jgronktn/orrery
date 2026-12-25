@@ -32,7 +32,7 @@ from orrery_lib.records.changes import ChangePreview
 from orrery_lib.schema import AgentScope
 
 from .config import ENGINEERING_CONFIG_PATH, load_instructions
-from . import change_tools, records_tools, websearch
+from . import build_tools, change_tools, records_tools, websearch
 
 
 @dataclass
@@ -284,6 +284,7 @@ def build_agent() -> Agent[EngineeringDeps, str]:
     # and preparing changes to them for approval.
     records_tools.register(agent)
     change_tools.register(agent)
+    build_tools.register(agent)
 
     return agent
 

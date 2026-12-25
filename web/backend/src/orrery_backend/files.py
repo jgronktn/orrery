@@ -16,13 +16,13 @@ from sqlalchemy.orm import Session as DbSession
 
 from orrery_lib import filestore
 
-from . import commit_path, functions, projectstore
+from . import commit_path, functions, projectstore, sheets
 from .auth import current_user
 from .db import get_db
 from .models import Catalog, Project, User
 from .permissions import can_see_function, require_admin
 from .projects import require_visible_project
-from .schemas import FileMoveIn, FileOpResult, FileRenameIn
+from .schemas import FileMoveIn, FileOpResult, FileRenameIn, SheetOut
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
@@ -106,6 +106,18 @@ def file_text(
         except (OSError, UnicodeDecodeError):
             pass
     return {"text": cat.extracted_text}
+
+
+@router.get("/sheets", response_model=list[SheetOut])
+def file_sheets(
+    path: str,
+    user: User = Depends(current_user),
+    db: DbSession = Depends(get_db),
+) -> list[SheetOut]:
+    """The rows of a spreadsheet or CSV for preview, read from the file as it is now.
+    Empty when there's nothing to show."""
+    full = _abs(_accessible_file(path, user, db))
+    return sheets.read(full) if full.suffix.lower().lstrip(".") in sheets.EXTENSIONS else []
 
 
 @router.post("/rename", response_model=FileOpResult)

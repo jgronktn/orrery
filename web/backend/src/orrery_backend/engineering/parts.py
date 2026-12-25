@@ -138,6 +138,7 @@ def get_part(
         return PartLineOut(
             part_number=number, description=other.get("description", ""),
             rev=other.get("rev", ""), item=line["item"], qty=line["qty"], unit=line["unit"],
+            estimate=line["estimate"],
         )
 
     used_in = [named(line["parent"], line) for line in rec.used_in(part_number)]
@@ -153,4 +154,6 @@ def get_part(
         files=[{"path": f.path, "name": f.name, "archived": f.archived} for f in rec.files(part_number)],
         live_folder=rec.folders.get(part_number),
         open_points=[_point(m, part_number, part["description"]) for m in open_points(rec, part_number)],
+        on_hand=rec.stock_of(part_number),
+        bought_ahead=[c for c in rec.components if c["board"] == part_number],
     )
