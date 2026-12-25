@@ -125,6 +125,30 @@ def add_file(
     return cat
 
 
+def catalog_files(db: DbSession, paths: list[str], *, function: str, source: str) -> None:
+    """Catalog files something other than an upload wrote into a function's folder, or
+    bring their rows up to date, so they open and turn up in search. Commits."""
+    for rel in paths:
+        full = filestore.FILES_ROOT / rel
+        ext = full.suffix.lstrip(".").lower()
+        cat = db.scalar(select(Catalog).where(Catalog.path == rel))
+        if cat is None:
+            cat = Catalog(path=rel, container_kind="function", function=function, source=source)
+            db.add(cat)
+        cat.type, cat.ext, cat.title = projectstore._type_for_ext(ext), ext or None, full.name[:300]
+        data = full.read_bytes()
+        cat.size, cat.sha256 = len(data), hashlib.sha256(data).hexdigest()
+        cat.extracted_text = filestore.extract_text(full)
+        cat.text_extracted_at = datetime.now(timezone.utc) if cat.extracted_text else None
+        db.commit()
+        if cat.extracted_text:
+            _embed(
+                str(cat.id), cat.extracted_text,
+                {"path": rel, "title": cat.title, "container_kind": "function",
+                 "container_id": None, "function": function, "source": source},
+            )
+
+
 def remove_file(db: DbSession, cat: Catalog, *, actor: User) -> None:
     """Delete a cataloged file (project OR function): git-remove the bytes by
     its store path, drop its embeddings, and delete the row. Git history retains

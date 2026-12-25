@@ -218,9 +218,12 @@ Each agent is a FastAPI service exposing `GET /health`, `POST /run` (`AgentReque
 
 **Engineering agent** (`agents/engineering`, :8001). **Tools** (`.../agent.py` + `orrery_lib/pm.py`):
 - Read-only: `search_files`, `list_directory`, `read_file` (Markdown/Word/ODT, PDF text via `pdfplumber`, plus parsed `.eml`; scanned/image-only PDFs degrade to a filename pointer), `search_docs` (Qdrant `documents`), `search_kb` (Qdrant `learnings`), `add_kb` (proposal-queue only), `web_search` (Exa). The file reader, `search_docs` and `search_kb` stay inside the `AgentScope` the backend sends with each run (`agent_scope.py`): the engineering corpus and the projects under Engineering.
+- Engineering records, read-only (`records_tools.py`, `orrery_lib/records/`): `find_parts`, `get_part`, `get_bom`, `where_used`, `next_free`, `audit`, `read_table`, `read_drawing`, and `read_skill_file` for the rules in `config/engineering/skills/engineering-records/`. They work only when the run's scope includes the `engineering` folder.
 - Proposal-only writes: `request_spec_save` (stages a URL; no I/O) and draft creation. The agent never writes the file store directly during reasoning.
 - Status: `get_status_and_history` — open items plus who did what when, across everything in view (`history.py`).
 - Function- or project-scoped (via the `callback`): `list/create/update task`, `link_task_to_doc`, `read/append research-log` — all HTTP calls back into `/internal/agent/*`.
+
+**Engineering records.** CSV registers in `engineering/00_index/` (parts master, sources, rev history, BOM lines, documents) and the part folders in `engineering/01_parts/`. No database tables. `GET /api/engineering/parts` (`engineering/parts.py`) serves the Parts section of the Engineering page from the same `find` the agent uses. `python -m orrery_backend.engineering.import_records` builds the registers from the parts master workbook and the assembly drawings. Registers and build files are never embedded, so an outdated number can't surface as a fact.
 
 **Executive-assistant agent** (`agents/corporate`, :8002). Same shape; behavior in `config/corporate/agent.md`. Its reader is the **global reader** (`build_global_reader` — every top-level folder + all projects), giving it cross-function reach. Its one write is `propose_draft` → a `save_draft` proposal (medium-risk) that, on approval, `execute_action` writes into `corporate/drafts/`. Admins and partners only. (Cross-agent querying is deferred.)
 

@@ -14,6 +14,9 @@ ENGINEERING_CONFIG_PATH = Path(
     os.environ.get("ORRERY_ENG_AGENT_MD", "/app/config/engineering/agent.md")
 )
 
+# Skills the agent reads on demand (records_tools.read_skill_file).
+SKILLS_DIR = ENGINEERING_CONFIG_PATH.parent / "skills"
+
 
 def load_instructions(path: Path | None = None) -> str:
     """Read a behavior config from disk. Defaults to the engineering

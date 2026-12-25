@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from qdrant_client import models
 
 from . import kb
+from .records.store import is_record_file
 
 DOCUMENTS_COLLECTION = "documents"
 _NS = uuid.UUID("6f0a8d2e-3b1c-4e8a-9f2d-0c1a2b3c4d5e")  # stable point-id namespace
@@ -55,9 +56,10 @@ def index_file(
     source: str,
 ) -> int:
     """(Re)index a file's text into `documents`. Idempotent: clears any prior
-    chunks for this catalog_id first. Returns the chunk count."""
+    chunks for this catalog_id first. Returns the chunk count. Registers and build
+    records are kept out (see is_record_file)."""
     delete_file(catalog_id)
-    chunks = _chunk(text)
+    chunks = [] if is_record_file(path) else _chunk(text)
     if not chunks:
         return 0
     kb.ensure_collection(DOCUMENTS_COLLECTION)

@@ -151,6 +151,19 @@ docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml --profile build run --rm frontend-builder
 ```
 
+## Engineering registers
+
+The part registers are built from the parts master workbook and the assembly drawings.
+Upload the workbook to `engineering/00_index/`, look at the report, then save:
+
+```bash
+docker compose -f docker-compose.prod.yml exec backend python -m orrery_backend.engineering.import_records
+docker compose -f docker-compose.prod.yml exec backend python -m orrery_backend.engineering.import_records --apply
+```
+
+The first command changes nothing. Both are safe to run again after the workbook changes;
+the part folders are never touched.
+
 ## Saved-fact labels
 
 Each fact an agent saves is labeled with the functions it came from, which decides whose

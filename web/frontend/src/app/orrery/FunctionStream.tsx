@@ -15,6 +15,7 @@ import { isAdmin } from "../../auth/roles";
 import { FileViewer, type PreviewFile } from "./FileViewer";
 import { FunctionFiles } from "./FunctionFiles";
 import { FunctionTimeline } from "./FunctionTimeline";
+import { PartsPanel } from "./PartsPanel";
 import { AskBar, RailAccordion } from "./RightRail";
 import { Shell } from "./Shell";
 import { ShipmentsPanel } from "./ShipmentsPanel";
@@ -480,6 +481,15 @@ export default function FunctionStream() {
                             />
                           ),
                         }))
+                      : []),
+                    ...(key === "engr"
+                      ? [
+                          {
+                            id: "parts",
+                            title: "Parts",
+                            body: <PartsPanel accent={accent} onOpenFile={setPreview} />,
+                          },
+                        ]
                       : []),
                     ...(fn?.agent
                       ? [

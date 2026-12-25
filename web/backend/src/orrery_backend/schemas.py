@@ -467,3 +467,100 @@ class ShipmentOut(BaseModel):
     can_edit: bool = False  # may the person asking change or delete it
     created_at: datetime
     updated_at: datetime
+
+
+# ── Engineering records (the Parts section) ──────────────────────────
+
+
+class PartOut(BaseModel):
+    """A row of the parts master, plus the assemblies that use it."""
+
+    part_number: str
+    description: str
+    rev: str
+    print_iteration: str
+    make_buy: str
+    status: str
+    material_spec: str
+    manufacturer: str
+    manufacturer_pn: str
+    folder: str
+    notes: str
+    used_in: list[str]
+
+
+class BoardUseOut(BaseModel):
+    """A component on one of our boards: already used, but not a numbered part."""
+
+    board: str
+    board_rev: str
+    refs: str
+    value: str
+    manufacturer: str
+    mpn: str
+    supplier_number: str
+    footprint: str
+    qty: str
+    path: str
+
+
+class DatasheetHitOut(BaseModel):
+    path: str
+    name: str
+    part_number: str | None
+    snippet: str
+
+
+class PartSearchOut(BaseModel):
+    ready: bool  # false until the registers have been imported
+    total: int = 0
+    parts: list[PartOut] = []
+    on_boards: list[BoardUseOut] = []
+    datasheets: list[DatasheetHitOut] = []
+
+
+class PartLineOut(BaseModel):
+    part_number: str
+    description: str
+    rev: str
+    item: str
+    qty: str
+    unit: str
+
+
+class PartFileOut(BaseModel):
+    path: str
+    name: str
+    archived: bool
+
+
+class PartSourceOut(BaseModel):
+    supplier: str
+    supplier_order_number: str
+    link: str
+    pack_price: str
+    pack_qty: str
+    unit_price: str
+    minimum_order: str
+    lead_time: str
+    preferred: str
+    last_checked: str
+
+
+class PartRevOut(BaseModel):
+    date: str
+    from_rev: str
+    to_rev: str
+    what_changed: str
+    why: str
+    first_build_used: str
+
+
+class PartDetailOut(PartOut):
+    class_name: str
+    live_folder: str | None  # where it is on disk (store-relative)
+    bom: list[PartLineOut]
+    parents: list[PartLineOut]
+    sources: list[PartSourceOut]
+    history: list[PartRevOut]
+    files: list[PartFileOut]

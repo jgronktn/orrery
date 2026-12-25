@@ -28,6 +28,8 @@ agent = [
     "google-api-python-client>=2.0,<3.0",
     "python-docx>=1.1,<2.0",
     "odfpy>=1.4,<2.0",
+    # Workbooks (read_file, read_table). Same pin as the backend.
+    "openpyxl>=3.1,<4.0",
     # PDF text extraction for the agent file-read path (read_file → extract_text).
     # Same pin as the backend's catalog extractor. Scanned/image PDFs need OCR
     # (out of scope) and yield little/no text.

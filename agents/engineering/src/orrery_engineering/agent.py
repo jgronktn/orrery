@@ -31,7 +31,7 @@ from orrery_lib.pm import BackendClient
 from orrery_lib.schema import AgentScope
 
 from .config import ENGINEERING_CONFIG_PATH, load_instructions
-from . import websearch
+from . import records_tools, websearch
 
 
 @dataclass
@@ -48,7 +48,7 @@ class EngineeringDeps:
     files: FileStoreReader
     # What this run may read; also labels the facts it saves. The backend sets it
     # per run (service.run_once); the CLI default is the engineering function.
-    scope: AgentScope = field(default_factory=lambda: AgentScope(functions=["engr"]))
+    scope: AgentScope = field(default_factory=lambda: AgentScope(functions=["engr"], folders=["engineering"]))
     # A client for the backend's /internal/agent API (status, tasks, research
     # log). None when run from the CLI.
     backend: BackendClient | None = None
@@ -269,6 +269,8 @@ def build_agent() -> Agent[EngineeringDeps, str]:
     # Shared project-management + research-log tools (active only inside a
     # project conversation, where deps.backend is set).
     pm.register(agent, default_log_section="Engineering")
+    # Parts, BOMs, where-used and audits over the engineering registers (read-only).
+    records_tools.register(agent)
 
     return agent
 

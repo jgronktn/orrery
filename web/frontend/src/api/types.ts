@@ -1255,6 +1255,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/engineering/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Parts
+         * @description Parts matching `q`, best first; every part when `q` is empty.
+         */
+        get: operations["search_parts_api_engineering_parts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/engineering/parts/{part_number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Part */
+        get: operations["get_part_api_engineering_parts__part_number__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/shipments": {
         parameters: {
             query?: never;
@@ -1528,6 +1565,32 @@ export interface components {
             /** Allow Registration */
             allow_registration: boolean;
         };
+        /**
+         * BoardUseOut
+         * @description A component on one of our boards: already used, but not a numbered part.
+         */
+        BoardUseOut: {
+            /** Board */
+            board: string;
+            /** Board Rev */
+            board_rev: string;
+            /** Refs */
+            refs: string;
+            /** Value */
+            value: string;
+            /** Manufacturer */
+            manufacturer: string;
+            /** Mpn */
+            mpn: string;
+            /** Supplier Number */
+            supplier_number: string;
+            /** Footprint */
+            footprint: string;
+            /** Qty */
+            qty: string;
+            /** Path */
+            path: string;
+        };
         /** Body_create_file_api_transfer_file_post */
         Body_create_file_api_transfer_file_post: {
             /** File */
@@ -1582,6 +1645,17 @@ export interface components {
             role: string;
             /** Content */
             content: string;
+        };
+        /** DatasheetHitOut */
+        DatasheetHitOut: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Part Number */
+            part_number: string | null;
+            /** Snippet */
+            snippet: string;
         };
         /** FileMoveIn */
         FileMoveIn: {
@@ -1739,6 +1813,164 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** PartDetailOut */
+        PartDetailOut: {
+            /** Part Number */
+            part_number: string;
+            /** Description */
+            description: string;
+            /** Rev */
+            rev: string;
+            /** Print Iteration */
+            print_iteration: string;
+            /** Make Buy */
+            make_buy: string;
+            /** Status */
+            status: string;
+            /** Material Spec */
+            material_spec: string;
+            /** Manufacturer */
+            manufacturer: string;
+            /** Manufacturer Pn */
+            manufacturer_pn: string;
+            /** Folder */
+            folder: string;
+            /** Notes */
+            notes: string;
+            /** Used In */
+            used_in: string[];
+            /** Class Name */
+            class_name: string;
+            /** Live Folder */
+            live_folder: string | null;
+            /** Bom */
+            bom: components["schemas"]["PartLineOut"][];
+            /** Parents */
+            parents: components["schemas"]["PartLineOut"][];
+            /** Sources */
+            sources: components["schemas"]["PartSourceOut"][];
+            /** History */
+            history: components["schemas"]["PartRevOut"][];
+            /** Files */
+            files: components["schemas"]["PartFileOut"][];
+        };
+        /** PartFileOut */
+        PartFileOut: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Archived */
+            archived: boolean;
+        };
+        /** PartLineOut */
+        PartLineOut: {
+            /** Part Number */
+            part_number: string;
+            /** Description */
+            description: string;
+            /** Rev */
+            rev: string;
+            /** Item */
+            item: string;
+            /** Qty */
+            qty: string;
+            /** Unit */
+            unit: string;
+        };
+        /**
+         * PartOut
+         * @description A row of the parts master, plus the assemblies that use it.
+         */
+        PartOut: {
+            /** Part Number */
+            part_number: string;
+            /** Description */
+            description: string;
+            /** Rev */
+            rev: string;
+            /** Print Iteration */
+            print_iteration: string;
+            /** Make Buy */
+            make_buy: string;
+            /** Status */
+            status: string;
+            /** Material Spec */
+            material_spec: string;
+            /** Manufacturer */
+            manufacturer: string;
+            /** Manufacturer Pn */
+            manufacturer_pn: string;
+            /** Folder */
+            folder: string;
+            /** Notes */
+            notes: string;
+            /** Used In */
+            used_in: string[];
+        };
+        /** PartRevOut */
+        PartRevOut: {
+            /** Date */
+            date: string;
+            /** From Rev */
+            from_rev: string;
+            /** To Rev */
+            to_rev: string;
+            /** What Changed */
+            what_changed: string;
+            /** Why */
+            why: string;
+            /** First Build Used */
+            first_build_used: string;
+        };
+        /** PartSearchOut */
+        PartSearchOut: {
+            /** Ready */
+            ready: boolean;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Parts
+             * @default []
+             */
+            parts: components["schemas"]["PartOut"][];
+            /**
+             * On Boards
+             * @default []
+             */
+            on_boards: components["schemas"]["BoardUseOut"][];
+            /**
+             * Datasheets
+             * @default []
+             */
+            datasheets: components["schemas"]["DatasheetHitOut"][];
+        };
+        /** PartSourceOut */
+        PartSourceOut: {
+            /** Supplier */
+            supplier: string;
+            /** Supplier Order Number */
+            supplier_order_number: string;
+            /** Link */
+            link: string;
+            /** Pack Price */
+            pack_price: string;
+            /** Pack Qty */
+            pack_qty: string;
+            /** Unit Price */
+            unit_price: string;
+            /** Minimum Order */
+            minimum_order: string;
+            /** Lead Time */
+            lead_time: string;
+            /** Preferred */
+            preferred: string;
+            /** Last Checked */
+            last_checked: string;
         };
         /** PasswordLinkOut */
         PasswordLinkOut: {
@@ -4835,6 +5067,70 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_parts_api_engineering_parts_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                part_class?: string | null;
+                status?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartSearchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_part_api_engineering_parts__part_number__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                part_number: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartDetailOut"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -41,6 +41,9 @@ export type AccountUpdateIn = components["schemas"]["AccountUpdateIn"];
 export type PasswordLink = components["schemas"]["PasswordLinkOut"];
 export type Shipment = components["schemas"]["ShipmentOut"];
 export type ShipmentIn = components["schemas"]["ShipmentIn"];
+export type PartSearch = components["schemas"]["PartSearchOut"];
+export type PartDetail = components["schemas"]["PartDetailOut"];
+export type PartLine = components["schemas"]["PartLineOut"];
 
 export class ApiError extends Error {
   status: number;
@@ -402,6 +405,14 @@ export const api = {
   transferDownloadUrl: (id: string) => `${BASE}/api/transfer/${id}/download`,
   deleteTransfer: (id: string) =>
     request<void>(`/api/transfer/${id}`, { method: "DELETE" }),
+
+  // Engineering: the part registers (read-only)
+  searchParts: (params: { q: string; part_class: string; status: string }) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
+    return request<PartSearch>(`/api/engineering/parts?${qs}`);
+  },
+  getPart: (number: string) =>
+    request<PartDetail>(`/api/engineering/parts/${encodeURIComponent(number)}`),
 
   // Operations: shipments (OPS shipping domain; humans create + edit)
   listShipments: (params?: { direction?: string; q?: string }) => {

@@ -14,6 +14,7 @@ from .approvals import router as approvals_router
 from .auth import router as auth_router
 from .config import settings
 from .db import SessionLocal, engine
+from .engineering import router as engineering_router
 from .files import router as files_router
 from .functions import provision_folders, provision_streams
 from .functions_api import home_router
@@ -77,5 +78,6 @@ app.include_router(internal_router)
 app.include_router(files_router)
 app.include_router(vault_router)
 app.include_router(transfer_router)
+app.include_router(engineering_router)
 app.include_router(ops_router)
 app.include_router(ops_internal_router)

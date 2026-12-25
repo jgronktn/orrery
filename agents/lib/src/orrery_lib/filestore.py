@@ -452,6 +452,13 @@ class FileStoreReader:
             raise FileNotFoundError(path)
         return read(self.base, path)
 
+    def locate(self, path: str) -> Path:
+        """The file at `path`, for a tool that parses it itself."""
+        p = _resolve(self.base, path)
+        if not self._within_roots(p) or not p.is_file():
+            raise FileNotFoundError(path)
+        return p
+
     def list_dir(self, path: str = "") -> list[dict]:
         if not path or path in (".", "/"):
             # Top level: present each configured root as a browsable folder.

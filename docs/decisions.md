@@ -645,6 +645,32 @@ message from the same person blocked the event loop and froze the backend for ev
 Would reconsider when: a function needs to share some records with another function
 without a project linking them.
 
+## 2026-12-24 — Engineering records are CSV files, read by code, changed by approval
+
+The engineering agent will keep the part numbers, BOMs, document register and build
+records, following the `engineering-records` skill in `config/engineering/skills/`. It
+ships in five stages. Stage 1 is import, look-up, part search and audit; the agent can't
+change a record yet.
+
+**Files, not tables.** The registers are CSV files in `engineering/00_index/`. The file
+store already keeps every version, people can open the files, and there is one copy of
+the truth. `orrery_lib/records/` is the only code that reads them, shared by the agent
+and the backend, so the agent and the Parts search field give the same answers.
+
+**Code decides what code can.** Numbering, rev order, BOM rules and the audit are plain
+functions with tests, not instructions to the model. A new number is one past the highest
+used in the register *or* the folders, never a count of rows.
+
+**Folders win.** Where the register and a part folder disagree, the folder is usually
+newer. The audit reports it; nothing is moved or renamed by itself.
+
+**Finding parts to reuse** covers the register, our datasheets and the component lists of
+our boards, and ranks by how many words match instead of requiring all of them. Status
+Released means qualified.
+
+Would reconsider when: the registers grow past what reads quickly on every request, or
+two people often need to change them at once.
+
 ## Where we left off (2026-06-26)
 
 **Orrery is live in production** (Droplet, host nginx + certbot,
