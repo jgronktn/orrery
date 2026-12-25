@@ -2,10 +2,12 @@
 # Build context is ./agents (the monorepo agents/ dir) so the shared
 # library can be installed alongside the agent.
 #
-# orrery-lib is installed first (the agent depends on it); the agent
-# itself is installed EDITABLE so the runtime source mount at
-# /app/engineering/src hot-reloads without a rebuild — only dependency
-# changes (pyproject.toml) need `make build-agent`.
+# Packages first, code last. A code change then redoes only the copies at the end;
+# the big downloads rerun only when a pyproject.toml changes. Both packages are
+# installed EDITABLE from an empty stand-in, which the real code replaces.
+#
+# Keep everything above "This agent" the same in all three agent Dockerfiles, so
+# they share those layers instead of each building its own.
 
 FROM python:3.12-slim
 
@@ -15,16 +17,11 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 
-# Shared library first — the engineering agent's `orrery-lib[agent]`
-# dependency (the [agent] extra pulls the heavy deps: pydantic-ai, qdrant,
-# fastembed, google-api, python-docx).
-COPY lib ./lib
-RUN pip install --no-cache-dir "./lib[agent]"
-
-# The engineering agent, editable.
-COPY engineering/pyproject.toml ./engineering/
-COPY engineering/src ./engineering/src
-RUN pip install --no-cache-dir -e ./engineering
+# Shared library's packages (the [agent] extra pulls the heavy ones: pydantic-ai,
+# qdrant, fastembed, google-api, python-docx).
+COPY lib/pyproject.toml ./lib/
+RUN mkdir -p lib/src/orrery_lib && touch lib/src/orrery_lib/__init__.py \
+    && pip install --no-cache-dir -e "./lib[agent]"
 
 # Prefetch the embedding model into a world-readable, world-writable path
 # (not /root/.cache) so the container works when run as a non-root UID.
@@ -35,5 +32,14 @@ RUN mkdir -p /opt/fastembed && chmod 777 /opt/fastembed \
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp
+
+# This agent's packages.
+COPY engineering/pyproject.toml ./engineering/
+RUN mkdir -p engineering/src/orrery_engineering && touch engineering/src/orrery_engineering/__init__.py \
+    && pip install --no-cache-dir -e ./engineering
+
+# The code.
+COPY lib/src ./lib/src
+COPY engineering/src ./engineering/src
 
 ENTRYPOINT ["python", "-m", "orrery_engineering"]

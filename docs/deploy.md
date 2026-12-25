@@ -151,6 +151,17 @@ docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml --profile build run --rm frontend-builder
 ```
 
+The images install their packages before copying in the code, so an ordinary update only
+copies code. A changed `pyproject.toml` reinstalls packages and takes much longer.
+
+Docker keeps old build steps, which add up to many gigabytes. To see how much, then clear
+the ones not used for a week (this never touches images in use, volumes or files):
+
+```bash
+docker system df
+docker builder prune -a --filter until=168h
+```
+
 ## Engineering registers
 
 The part registers are built from the parts master workbook and the assembly drawings.
