@@ -3,9 +3,10 @@
 # (litellm_params.model). Changing providers later = edit this file,
 # no agent changes.
 #
-# Anthropic Claude 4.x model IDs (current as of 2026-05):
+# Anthropic model IDs in use:
 #   claude-opus-4-7    — top capability, 1M context
-#   claude-sonnet-4-6  — workhorse balance, 1M context
+#   claude-sonnet-5-6  — the engineering agent (since 2026-12)
+#   claude-sonnet-4-6  — the other agents
 #   claude-haiku-4-5   — cheapest + fastest, 200K context
 #
 # Use claude-haiku for cheap smoke tests (verify-gateway, ticket
@@ -22,6 +23,17 @@ model_list:
     litellm_params:
       model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
+
+  # Used by the engineering agent, which prepares changes to the part and BOM
+  # registers: in tests it followed the rules where 4.6 skipped steps or guessed.
+  # It always thinks; effort is left at the model's default, medium. max_tokens
+  # covers the thinking too, and is set here in case this LiteLLM version doesn't
+  # know the model and falls back to 4096.
+  - model_name: claude-sonnet-5-6
+    litellm_params:
+      model: anthropic/claude-sonnet-5-6
+      api_key: os.environ/ANTHROPIC_API_KEY
+      max_tokens: 64000
 
   - model_name: claude-haiku
     litellm_params:

@@ -16,7 +16,7 @@ x-run-as-host-user: &run-as-host-user "1000:1000"
 
 x-engineering-env: &engineering-env
   ORRERY_GATEWAY_URL: "http://gateway:4000/v1"
-  ORRERY_MODEL: "claude-sonnet"
+  ORRERY_MODEL: "claude-sonnet-5-6"
   ORRERY_QDRANT_URL: "http://qdrant:6333"
   ORRERY_EMBED_MODEL: "BAAI/bge-small-en-v1.5"
   ORRERY_GOOGLE_SA_JSON: "/app/secrets/service-account.json"
